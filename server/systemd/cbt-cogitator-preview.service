@@ -1,0 +1,16 @@
+[Unit]
+Description=CBT Cogitator Vite Preview
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cbt-cogitator
+EnvironmentFile=/opt/cbt-cogitator/server/deploy.env
+ExecStart=/bin/bash -lc 'npm run preview -- --host "${APP_HOST}" --port "${APP_PORT}"'
+Restart=always
+RestartSec=3
+User=www-data
+Group=www-data
+
+[Install]
+WantedBy=multi-user.target
