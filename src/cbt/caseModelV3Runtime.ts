@@ -467,9 +467,26 @@ function withReviewOutcome(
 }
 
 export function syncCaseV3FromSessionContext(sessionContext: SessionContext): SessionContext {
+  const updatedCase = createBaseCaseV3(sessionContext);
+
+  // Sync top-level fields into caseDataV3 (top-level is the runtime write target,
+  // caseDataV3 is the snapshot source of truth)
+  if (sessionContext.risks) {
+    updatedCase.risks = sessionContext.risks;
+  }
+  if (sessionContext.expectations) {
+    updatedCase.expectations = sessionContext.expectations;
+  }
+  if (sessionContext.currentState) {
+    updatedCase.currentState = sessionContext.currentState;
+  }
+  if (sessionContext.agendaItems) {
+    updatedCase.agendaItems = sessionContext.agendaItems;
+  }
+
   return {
     ...sessionContext,
-    caseDataV3: createBaseCaseV3(sessionContext),
+    caseDataV3: updatedCase,
   };
 }
 

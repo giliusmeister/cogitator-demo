@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   BuildBridgeParams,
   BuildQuestionParams,
   DialogueState,
@@ -166,6 +166,10 @@ function buildThoughtClarificationQuestion(
       return "If the emotion or tension could speak in words, what might it say?";
     }
 
+    if (attempts === 3) {
+      return "What were you most afraid of in that moment?";
+    }
+
     return "What felt most painful or threatening in that moment?";
   }
 
@@ -179,6 +183,10 @@ function buildThoughtClarificationQuestion(
 
   if (attempts === 2) {
     return "Если бы эта эмоция или напряжение могли говорить словами, какую фразу они бы сказали?";
+  }
+
+  if (attempts === 3) {
+    return "Чего вы больше всего боялись в тот момент?";
   }
 
   return "Что в тот момент было самым болезненным или самым пугающим?";
@@ -293,6 +301,10 @@ export function buildCbtQuestionForStage(
 
     if (stage === "CBT_EMOTION") {
       return buildEmotionIntensityQuestion(sessionContext, language);
+    }
+
+    if (stage === "CBT_THOUGHT") {
+      return buildThoughtClarificationQuestion(sessionContext, language);
     }
 
     if (stage === "CBT_CONSEQUENCES") {

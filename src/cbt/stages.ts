@@ -40,6 +40,28 @@ export type SessionStage =
   | "ADAPTIVE_BELIEF_CONFIDENCE"
   | "BELIEF_CONFIDENCE_AFTER"
   | "BELIEF_HOMEWORK"
+  | "BE_THOUGHT_PICK"
+  | "BE_PREDICTION"
+  | "BE_PREDICTION_PROBABILITY"
+  | "BE_PLANNED_ACTION"
+  | "BE_CONDITIONS"
+  | "BE_SAFETY_LIMITS"
+  | "BE_PLANNED_DATE"
+  | "BE_PLAN_REVIEW"
+  | "BE_OBSERVED_RESULT"
+  | "BE_ACTUAL_OUTCOME_PROBABILITY"
+  | "BE_LEARNING"
+  | "BE_BELIEF_AFTER"
+  | "DA_THOUGHT_PICK"
+  | "DA_ARROW"
+  | "DA_CANDIDATE_BELIEF"
+  | "DA_BELIEF_LEVEL"
+  | "DA_CONFIRM"
+  | "CS_SKILLS"
+  | "CS_STRATEGIES"
+  | "CS_PATTERNS"
+  | "CS_PRACTICE_TASKS"
+  | "CS_BARRIERS"
   | "END";
 
 export const orderedThoughtRecordStages: SessionStage[] = [
@@ -94,6 +116,40 @@ export const orderedBeliefWorkStages: SessionStage[] = [
   "END",
 ];
 
+export const orderedBehavioralExperimentStages: SessionStage[] = [
+  "BE_THOUGHT_PICK",
+  "BE_PREDICTION",
+  "BE_PREDICTION_PROBABILITY",
+  "BE_PLANNED_ACTION",
+  "BE_CONDITIONS",
+  "BE_SAFETY_LIMITS",
+  "BE_PLANNED_DATE",
+  "BE_PLAN_REVIEW",
+  "BE_OBSERVED_RESULT",
+  "BE_ACTUAL_OUTCOME_PROBABILITY",
+  "BE_LEARNING",
+  "BE_BELIEF_AFTER",
+  "END",
+];
+
+export const orderedDownwardArrowStages: SessionStage[] = [
+  "DA_THOUGHT_PICK",
+  "DA_ARROW",
+  "DA_CANDIDATE_BELIEF",
+  "DA_BELIEF_LEVEL",
+  "DA_CONFIRM",
+  "END",
+];
+
+export const orderedConsolidationStages: SessionStage[] = [
+  "CS_SKILLS",
+  "CS_STRATEGIES",
+  "CS_PATTERNS",
+  "CS_PRACTICE_TASKS",
+  "CS_BARRIERS",
+  "END",
+];
+
 export const orderedStages = orderedThoughtRecordStages;
 
 export const stageLabels: Record<SessionStage, string> = {
@@ -138,5 +194,27 @@ export const stageLabels: Record<SessionStage, string> = {
   ADAPTIVE_BELIEF_CONFIDENCE: "Доверие к новому убеждению",
   BELIEF_CONFIDENCE_AFTER: "Доверие к старому убеждению после",
   BELIEF_HOMEWORK: "Домашнее задание",
+  BE_THOUGHT_PICK: "Выбор мысли/убеждения",
+  BE_PREDICTION: "Предсказание",
+  BE_PREDICTION_PROBABILITY: "Вероятность предсказания",
+  BE_PLANNED_ACTION: "Запланированное действие",
+  BE_CONDITIONS: "Условия",
+  BE_SAFETY_LIMITS: "Границы безопасности",
+  BE_PLANNED_DATE: "Плановая дата",
+  BE_PLAN_REVIEW: "Обзор плана",
+  BE_OBSERVED_RESULT: "Наблюдаемый результат",
+  BE_ACTUAL_OUTCOME_PROBABILITY: "Реальная вероятность",
+  BE_LEARNING: "Вывод",
+  BE_BELIEF_AFTER: "Убеждение после",
+  DA_THOUGHT_PICK: "Выбор мысли",
+  DA_ARROW: "Стрелка вниз",
+  DA_CANDIDATE_BELIEF: "Кандидат убеждения",
+  DA_BELIEF_LEVEL: "Уровень убеждения",
+  DA_CONFIRM: "Подтверждение",
+  CS_SKILLS: "Освоенные навыки",
+  CS_STRATEGIES: "Полезные стратегии",
+  CS_PATTERNS: "Повторяющиеся паттерны",
+  CS_PRACTICE_TASKS: "Задания для практики",
+  CS_BARRIERS: "Препятствия",
   END: "Завершение",
 };

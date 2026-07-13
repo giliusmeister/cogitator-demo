@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { extractWithAi } from "../ai/aiClient";
-import type { AppAiProvider } from "../ai/models";
+import type { AiTransportMode, AppAiProvider } from "../ai/models";
 import {
   buildCrisisResponse,
   detectRiskSignals,
@@ -13,7 +13,7 @@ import {
   type SessionContext,
   type TherapistSummaryInput,
 } from "../cbt/sessionContext";
-import { orderedBeliefWorkStages, orderedCognitiveEvaluationStages } from "../cbt/stages";
+import { orderedBeliefWorkStages } from "../cbt/stages";
 import {
   buildLegacyBridge,
   buildLegacyQuestion,
@@ -27,7 +27,6 @@ import {
   syncCaseV3FromSessionContext,
   stripLegacyDuplicationFields,
 } from "../cbt/caseModelV3Runtime";
-import { orderedThoughtRecordStages } from "../cbt/stages";
 import {
   buildNextThoughtCycleContext,
   hasMoreThoughtsToEvaluate,
@@ -42,17 +41,17 @@ import {
   buildBeliefHomeworkClarificationQuestion,
 } from "../dialogues/belief-work/questions";
 import { prepareBeliefWorkContext } from "../dialogues/belief-work/definition";
-import { pruneResolvedBeliefWorkClarificationNotes } from "../dialogues/belief-work/runtime";
 import {
-  pruneResolvedCbtClarificationNotes,
-  syncCbtMainEmotions,
+  extractSlotStateUpdate,
 } from "../dialogues/cbt-intake/runtime";
 import type { DialogueId } from "../dialogues";
+import { dialogueRegistry } from "../dialogues";
 import type {
   PersistedSessionRecord,
   PersistedSessionSnapshot,
 } from "../firebase/sessionRepository";
 import { defaultUiLanguage, type UiLanguage } from "../i18n/ui";
+import { getDefaultAiTransportMode } from "../services/aiService";
 import { mergeDeep } from "../utils/jsonPatch";
 import { buildTherapistSummary, repairSessionContextForSummary } from "../utils/summary";
 import { estimateTokens } from "../utils/tokenEstimate";
@@ -72,6 +71,7 @@ interface SessionSnapshot {
 
 interface SessionStoreState {
   provider: AppAiProvider;
+  aiTransport: AiTransportMode;
   uiLanguage: UiLanguage;
   sessionId: string;
   currentWorkflowStep: WorkflowStep;
@@ -90,6 +90,9 @@ interface SessionStoreState {
   restartThoughtRecord: () => void;
   openCognitiveEvaluation: () => void;
   openBeliefWork: () => void;
+  openBehavioralExperiment: () => void;
+  openDownwardArrow: () => void;
+  openConsolidation: () => void;
   resetSession: () => void;
   restoreSession: (session: PersistedSessionRecord) => void;
   goToPreviousSnapshot: () => void;
@@ -211,6 +214,7 @@ function pushSnapshot(
 
 function buildAiInput(
   provider: AppAiProvider,
+  aiTransport: AiTransportMode,
   uiLanguage: UiLanguage,
   sessionContext: SessionContext,
   messages: ChatMessage[],
@@ -218,6 +222,7 @@ function buildAiInput(
 ): TherapistSummaryInput {
   return {
     provider,
+    aiTransport,
     uiLanguage,
     sessionContext,
     messages,
@@ -244,16 +249,11 @@ export function inferWorkflowStep(sessionContext: SessionContext): WorkflowStep 
     return "thought-record";
   }
 
-  if (orderedBeliefWorkStages.includes(sessionContext.meta.stage)) {
-    return "belief-work";
-  }
-
-  if (orderedCognitiveEvaluationStages.includes(sessionContext.meta.stage)) {
-    return "cognitive-evaluation";
-  }
-
-  if (orderedThoughtRecordStages.includes(sessionContext.meta.stage)) {
-    return "thought-record";
+  // Auto-discover protocol from registry by checking which definition's stages contain the current stage
+  for (const [id, definition] of Object.entries(dialogueRegistry)) {
+    if (definition.orderedStages.includes(sessionContext.meta.stage)) {
+      return id as WorkflowStep;
+    }
   }
 
   return "thought-record";
@@ -488,15 +488,23 @@ function runLocalDialogueTurn(
     },
   };
 
-  if (dialogueId === "thought-record") {
+  const updatedSlotState = extractSlotStateUpdate(sessionContext, trimmed);
+  nextContext = {
+    ...nextContext,
+    runtime: {
+      ...nextContext.runtime,
+      intake: {
+        ...nextContext.runtime.intake,
+        slotState: updatedSlotState,
+      },
+    },
+  };
+
+  const pruningDef = dialogueRegistry[dialogueId as keyof typeof dialogueRegistry];
+  if (pruningDef?.pruneClarificationNotes) {
     nextContext = {
       ...nextContext,
-      unclearPoints: pruneResolvedCbtClarificationNotes(nextContext),
-    };
-  } else if (dialogueId === "belief-work") {
-    nextContext = {
-      ...nextContext,
-      unclearPoints: pruneResolvedBeliefWorkClarificationNotes(nextContext),
+      unclearPoints: pruningDef.pruneClarificationNotes(nextContext).unclearPoints,
     };
   }
 
@@ -550,6 +558,7 @@ const initialSnapshot = createSnapshot(initialState.nextContext, initialState.ne
 
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   provider: (import.meta.env.VITE_AI_PROVIDER as AppAiProvider) || "mock",
+  aiTransport: getDefaultAiTransportMode(),
   uiLanguage: defaultLanguage,
   sessionId: createSessionId(),
   currentWorkflowStep: "thought-record",
@@ -601,7 +610,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
 
     try {
-      const { provider, uiLanguage, saveVersion, history, historyIndex, summaryMarkdown } = get();
+      const { provider, aiTransport, uiLanguage, saveVersion, history, historyIndex, summaryMarkdown } = get();
       const warnings: string[] = [];
       const previousPrompt = messages[messages.length - 1]?.text;
       const localContext = stripLegacyDuplicationFields(mergeDeep(
@@ -613,7 +622,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (provider !== "mock") {
         try {
           const extraction = await extractWithAi(
-            buildAiInput(provider, uiLanguage, nextContext, conversation, trimmed),
+            buildAiInput(provider, aiTransport, uiLanguage, nextContext, conversation, trimmed),
           );
 
           if (extraction.patch && typeof extraction.patch === "object") {
@@ -663,15 +672,23 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         },
       };
 
-      if (activeDialogueId === "thought-record") {
+      const updatedSlotState = extractSlotStateUpdate(sessionContext, trimmed);
+      nextContext = {
+        ...nextContext,
+        runtime: {
+          ...nextContext.runtime,
+          intake: {
+            ...nextContext.runtime.intake,
+            slotState: updatedSlotState,
+          },
+        },
+      };
+
+      const pruningDefinition = dialogueRegistry[activeDialogueId as keyof typeof dialogueRegistry];
+      if (pruningDefinition?.pruneClarificationNotes) {
         nextContext = {
           ...nextContext,
-          unclearPoints: pruneResolvedCbtClarificationNotes(nextContext),
-        };
-      } else if (activeDialogueId === "belief-work") {
-        nextContext = {
-          ...nextContext,
-          unclearPoints: pruneResolvedBeliefWorkClarificationNotes(nextContext),
+          unclearPoints: pruningDefinition.pruneClarificationNotes(nextContext).unclearPoints,
         };
       }
 
@@ -679,14 +696,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const crisisText = buildCrisisResponse(nextContext, uiLanguage);
         const crisisMessage = createMessage("system", crisisText, nextContext.meta.stage);
         const nextMessages = [...conversation, crisisMessage];
+        const syncedCrisisContext = syncCaseV3FromSessionContext(nextContext);
         const historyState = pushSnapshot(
           history,
           historyIndex,
-          createSnapshot(nextContext, nextMessages, summaryMarkdown),
+          createSnapshot(syncedCrisisContext, nextMessages, summaryMarkdown),
         );
 
         set({
-          sessionContext: nextContext,
+          sessionContext: syncedCrisisContext,
           messages: nextMessages,
           saveVersion: saveVersion + 1,
           history: historyState.history,
@@ -726,10 +744,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             nextContext.meta.estimatedOutputTokens + estimateTokens(botText),
         },
       });
+      const postProcessDefinition = dialogueRegistry[activeDialogueId as keyof typeof dialogueRegistry];
       const committedFinalContext = stripLegacyDuplicationFields(
-        activeDialogueId === "thought-record"
-          ? syncCbtMainEmotions(finalContext)
-          : finalContext,
+        postProcessDefinition?.postProcessContext?.(finalContext) ?? finalContext,
       );
       const finalMessages = [...conversation, botMessage];
       const nextSummaryMarkdown = buildTherapistSummary(
@@ -821,6 +838,102 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       error: undefined,
     });
   },
+  openBehavioralExperiment: () => {
+    const { sessionContext, messages, summaryMarkdown, history, historyIndex } = get();
+    const nextContext: SessionContext = {
+      ...sessionContext,
+      meta: {
+        ...sessionContext.meta,
+        stage: "BE_THOUGHT_PICK",
+        completedStages: [],
+      },
+    };
+    const nextMessages: ChatMessage[] = [
+      ...messages,
+      createMessage("bot", "Давайте проведём поведенческий эксперимент. Какую мысль или убеждение вы хотите проверить?", "BE_THOUGHT_PICK"),
+    ];
+    const historyState = pushSnapshot(
+      history,
+      historyIndex,
+      createSnapshot(nextContext, nextMessages, summaryMarkdown),
+    );
+
+    set({
+      currentWorkflowStep: "behavioral-experiment",
+      sessionContext: nextContext,
+      messages: nextMessages,
+      history: historyState.history,
+      historyIndex: historyState.historyIndex,
+      replaySourceHistory: undefined,
+      replaySourceSessionId: undefined,
+      isBusy: false,
+      error: undefined,
+    });
+  },
+  openDownwardArrow: () => {
+    const { sessionContext, messages, summaryMarkdown, history, historyIndex } = get();
+    const nextContext: SessionContext = {
+      ...sessionContext,
+      meta: {
+        ...sessionContext.meta,
+        stage: "DA_THOUGHT_PICK",
+        completedStages: [],
+      },
+    };
+    const nextMessages: ChatMessage[] = [
+      ...messages,
+      createMessage("bot", "Давайте исследуем корень вашей мысли методом «Стрелка вниз». Какую автоматическую мысль вы хотите исследовать?", "DA_THOUGHT_PICK"),
+    ];
+    const historyState = pushSnapshot(
+      history,
+      historyIndex,
+      createSnapshot(nextContext, nextMessages, summaryMarkdown),
+    );
+
+    set({
+      currentWorkflowStep: "downward-arrow",
+      sessionContext: nextContext,
+      messages: nextMessages,
+      history: historyState.history,
+      historyIndex: historyState.historyIndex,
+      replaySourceHistory: undefined,
+      replaySourceSessionId: undefined,
+      isBusy: false,
+      error: undefined,
+    });
+  },
+  openConsolidation: () => {
+    const { sessionContext, messages, summaryMarkdown, history, historyIndex } = get();
+    const nextContext: SessionContext = {
+      ...sessionContext,
+      meta: {
+        ...sessionContext.meta,
+        stage: "CS_SKILLS",
+        completedStages: [],
+      },
+    };
+    const nextMessages: ChatMessage[] = [
+      ...messages,
+      createMessage("bot", "Давайте подведём итоги. Какие навыки или техники вы освоили за время работы?", "CS_SKILLS"),
+    ];
+    const historyState = pushSnapshot(
+      history,
+      historyIndex,
+      createSnapshot(nextContext, nextMessages, summaryMarkdown),
+    );
+
+    set({
+      currentWorkflowStep: "consolidation",
+      sessionContext: nextContext,
+      messages: nextMessages,
+      history: historyState.history,
+      historyIndex: historyState.historyIndex,
+      replaySourceHistory: undefined,
+      replaySourceSessionId: undefined,
+      isBusy: false,
+      error: undefined,
+    });
+  },
   resetSession: () => {
     const { uiLanguage, provider } = get();
     const { nextContext, nextMessages } = buildThoughtRecordStart(uiLanguage);
@@ -844,7 +957,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
   restoreSession: (session) => {
     const { restoredHistory, restoredIndex, currentSnapshot } = resolveRestoredSession(session);
-    const inferredWorkflowStep = inferResumeWorkflowStep(currentSnapshot.sessionContext);
+    const syncedContext = syncCaseV3FromSessionContext(currentSnapshot.sessionContext);
+    const inferredWorkflowStep = inferResumeWorkflowStep(syncedContext);
     const restoredWorkflowStep =
       session.currentWorkflowStep && session.currentWorkflowStep === inferredWorkflowStep
         ? session.currentWorkflowStep
@@ -855,17 +969,21 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       uiLanguage: state.uiLanguage,
       sessionId: session.sessionId,
       currentWorkflowStep: restoredWorkflowStep,
-      sessionContext: cloneSnapshotValue(currentSnapshot.sessionContext),
+      sessionContext: cloneSnapshotValue(syncedContext),
       messages: cloneSnapshotValue(currentSnapshot.messages),
       summaryMarkdown: currentSnapshot.summaryMarkdown,
       saveVersion: 0,
-      history: restoredHistory.map((item) =>
-        createSnapshot(item.sessionContext, item.messages, item.summaryMarkdown),
-      ),
+      history: restoredHistory.map((item) => ({
+        ...item,
+        sessionContext: cloneSnapshotValue(item.sessionContext),
+        messages: cloneSnapshotValue(item.messages),
+      })),
       historyIndex: restoredIndex,
-      replaySourceHistory: restoredHistory.map((item) =>
-        createSnapshot(item.sessionContext, item.messages, item.summaryMarkdown),
-      ),
+      replaySourceHistory: restoredHistory.map((item) => ({
+        ...item,
+        sessionContext: cloneSnapshotValue(item.sessionContext),
+        messages: cloneSnapshotValue(item.messages),
+      })),
       replaySourceSessionId: session.sessionId,
       isBusy: false,
       error: undefined,

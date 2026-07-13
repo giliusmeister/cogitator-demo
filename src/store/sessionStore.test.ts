@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createInitialSessionContext, type DialogueDecision } from "../cbt/sessionContext";
+import { createInitialSessionContext, type DialogueDecision, type SessionContext } from "../cbt/sessionContext";
+import { syncCaseV3FromSessionContext } from "../cbt/caseModelV3Runtime";
 import { buildBotReply, inferResumeWorkflowStep, inferWorkflowStep, resolveRestoredSession } from "./sessionStore";
 
 describe("inferWorkflowStep", () => {
@@ -379,5 +380,189 @@ describe("buildBotReply", () => {
     expect(reply).toContain("задам еще один уточняющий вопрос");
     expect(reply).toContain("не длинное рассуждение");
     expect(reply).toContain("одно конкретное домашнее задание");
+  });
+});
+
+describe("caseDataV3 snapshot restoration", () => {
+  it("initial caseDataV3 contains risks, expectations, currentState, agendaItems", () => {
+    const ctx = createInitialSessionContext();
+    const { risks, expectations, currentState, agendaItems } = ctx.caseDataV3;
+
+    expect(risks).toBeDefined();
+    expect(risks!.suicidalThoughts).toBe("unknown");
+    expect(risks!.selfHarm).toBe("unknown");
+    expect(risks!.dangerToOthers).toBe("unknown");
+    expect(risks!.alcoholOrDrugs).toBe("unknown");
+    expect(risks!.medication).toBe("unknown");
+
+    expect(expectations).toBeDefined();
+    expect(Object.keys(expectations!)).toHaveLength(0);
+
+    expect(currentState).toBeDefined();
+    expect(currentState!.mainEmotions).toEqual([]);
+
+    expect(agendaItems).toBeDefined();
+    expect(agendaItems!).toEqual([]);
+  });
+
+  it("risks are synced from top-level to caseDataV3 via sync", () => {
+    const base = createInitialSessionContext();
+    const ctx: SessionContext = {
+      ...base,
+      risks: {
+        suicidalThoughts: "no",
+        selfHarm: "no",
+        dangerToOthers: "unknown",
+        alcoholOrDrugs: "no",
+        medication: "no",
+      },
+    };
+
+    const synced = syncCaseV3FromSessionContext(ctx);
+    expect(synced.caseDataV3.risks!.suicidalThoughts).toBe("no");
+    expect(synced.caseDataV3.risks!.selfHarm).toBe("no");
+    expect(synced.caseDataV3.risks!.dangerToOthers).toBe("unknown");
+  });
+
+  it("risks in caseDataV3 survive a full session round-trip", () => {
+    const base = createInitialSessionContext();
+    const ctx: SessionContext = {
+      ...base,
+      caseDataV3: {
+        ...base.caseDataV3,
+        risks: {
+          suicidalThoughts: "no",
+          selfHarm: "no",
+          dangerToOthers: "no",
+          alcoholOrDrugs: "no",
+          medication: "no",
+        },
+        expectations: {
+          fromTherapy: "Понять свои паттерны",
+        },
+        currentState: {
+          mainEmotions: ["тревога", "злость"],
+          score0to100: 70,
+        },
+        agendaItems: ["Проблемы со сном", "Тревожность"],
+      },
+    };
+
+    // Verify all fields are present
+    expect(ctx.caseDataV3.risks!.suicidalThoughts).toBe("no");
+    expect(ctx.caseDataV3.expectations!.fromTherapy).toBe("Понять свои паттерны");
+    expect(ctx.caseDataV3.currentState!.mainEmotions).toEqual(["тревога", "злость"]);
+    expect(ctx.caseDataV3.currentState!.score0to100).toBe(70);
+    expect(ctx.caseDataV3.agendaItems).toEqual(["Проблемы со сном", "Тревожность"]);
+
+    // Simulate snapshot restore: caseDataV3 should contain everything needed
+    const snapshot = JSON.parse(JSON.stringify(ctx));
+    expect(snapshot.caseDataV3.risks!.suicidalThoughts).toBe("no");
+    expect(snapshot.caseDataV3.expectations!.fromTherapy).toBe("Понять свои паттерны");
+    expect(snapshot.caseDataV3.currentState!.mainEmotions).toEqual(["тревога", "злость"]);
+    expect(snapshot.caseDataV3.agendaItems).toEqual(["Проблемы со сном", "Тревожность"]);
+  });
+
+  it("caseDataV3 fields survive Firebase serialize/deserialize round-trip", () => {
+    const base = createInitialSessionContext();
+    const ctx: SessionContext = {
+      ...base,
+      risks: {
+        suicidalThoughts: "no",
+        selfHarm: "no",
+        dangerToOthers: "unknown",
+        alcoholOrDrugs: "no",
+        medication: "no",
+        crisisNotes: "test notes",
+      },
+      expectations: {
+        fromTherapy: "Понять свои паттерны",
+        doubts: "Работает ли КПТ",
+      },
+      currentState: {
+        mainEmotions: ["тревога", "злость"],
+        score0to100: 70,
+      },
+      agendaItems: ["Проблемы со сном"],
+    };
+
+    // Simulate full Firebase round-trip: sync → serialize → deserialize
+    const synced = syncCaseV3FromSessionContext(ctx);
+
+    // Simulate separateRuntime (as sessionRepository does)
+    const { runtime, ...persistedContext } = synced;
+
+    // Simulate sanitizeForFirestore (strip undefined values)
+    function stripUndefined<T>(value: T): T {
+      if (Array.isArray(value)) return value.map(stripUndefined) as T;
+      if (value && typeof value === "object") {
+        return Object.fromEntries(
+          Object.entries(value)
+            .filter(([, v]) => v !== undefined)
+            .map(([k, v]) => [k, stripUndefined(v)]),
+        ) as T;
+      }
+      return value;
+    }
+
+    const sanitized = stripUndefined(persistedContext);
+
+    // Simulate attachRuntime (as sessionRepository does)
+    const restored: SessionContext = {
+      ...sanitized,
+      runtime: runtime!,
+    };
+
+    // Verify caseDataV3 fields survived the full round-trip
+    expect(restored.caseDataV3.risks!.suicidalThoughts).toBe("no");
+    expect(restored.caseDataV3.risks!.crisisNotes).toBe("test notes");
+    expect(restored.caseDataV3.expectations!.fromTherapy).toBe("Понять свои паттерны");
+    expect(restored.caseDataV3.expectations!.doubts).toBe("Работает ли КПТ");
+    expect(restored.caseDataV3.currentState!.mainEmotions).toEqual(["тревога", "злость"]);
+    expect(restored.caseDataV3.currentState!.score0to100).toBe(70);
+    expect(restored.caseDataV3.agendaItems).toEqual(["Проблемы со сном"]);
+
+    // Verify top-level fields also preserved
+    expect(restored.risks!.suicidalThoughts).toBe("no");
+    expect(restored.expectations!.fromTherapy).toBe("Понять свои паттерны");
+    expect(restored.currentState!.mainEmotions).toEqual(["тревога", "злость"]);
+    expect(restored.agendaItems).toEqual(["Проблемы со сном"]);
+  });
+
+  it("old snapshots without caseDataV3 extension fields load with defaults", () => {
+    const base = createInitialSessionContext();
+
+    // Simulate a snapshot saved BEFORE the caseDataV3 extension
+    const oldCtx = {
+      ...base,
+      risks: {
+        suicidalThoughts: "no",
+        selfHarm: "no",
+        dangerToOthers: "no",
+        alcoholOrDrugs: "no",
+        medication: "no",
+      },
+      caseDataV3: {
+        ...base.caseDataV3,
+        // No risks, expectations, currentState, agendaItems in caseDataV3
+        risks: undefined,
+        expectations: undefined,
+        currentState: undefined,
+        agendaItems: undefined,
+      },
+    } as SessionContext;
+
+    // strip undefined (like sanitizeForFirestore)
+    const { runtime, ...persisted } = oldCtx;
+    const restored = { ...persisted, runtime: runtime! };
+
+    // getNormalizedCaseDataV3 provides defaults for missing fields
+    expect(restored.caseDataV3.risks).toBeUndefined();
+    // But the top-level risks are still there
+    expect(restored.risks!.suicidalThoughts).toBe("no");
+
+    // After syncCaseV3FromSessionContext, caseDataV3 gets populated
+    const synced = syncCaseV3FromSessionContext(restored);
+    expect(synced.caseDataV3.risks!.suicidalThoughts).toBe("no");
   });
 });

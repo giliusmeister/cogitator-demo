@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   BuildBridgeParams,
   BuildQuestionParams,
   BuildSummaryParams,
@@ -12,9 +12,10 @@ import {
   createInitialSessionContext,
   type SessionContext,
 } from "../../cbt/sessionContext";
-import type { SessionStage } from "../../cbt/stages";
+import { orderedThoughtRecordStages, type SessionStage } from "../../cbt/stages";
 import type { UiLanguage } from "../../i18n/ui";
 import { mergeDeep } from "../../utils/jsonPatch";
+import { getThoughtRecordFromCase } from "../../cbt/caseModelV3Runtime";
 import { buildCbtBridge, decideCbtNextStep } from "./flow";
 import {
   buildCbtBridgeFromDialogue,
@@ -26,6 +27,7 @@ import { getCbtMissingFields, getCbtMissingFieldsFromDialogue } from "./missingF
 import {
   extractLocalCbtPatch,
   mergeAiIntoCbtContext,
+  pruneResolvedCbtClarificationNotes,
   syncCbtMainEmotions,
 } from "./runtime";
 import type { CbtIntakeContext } from "./types";
@@ -97,6 +99,7 @@ export const cbtIntakeDefinition: DialogueDefinition<CbtIntakeContext> = {
   version: 1,
   title: "Thought Record Protocol",
   stages: cbtIntakeStages,
+  orderedStages: orderedThoughtRecordStages,
   createInitialBaseContext() {
     return {
       risks: {
@@ -163,5 +166,23 @@ export const cbtIntakeDefinition: DialogueDefinition<CbtIntakeContext> = {
   },
   decideLegacyNextStep(sessionContext, language) {
     return decideCbtNextStep(sessionContext, language);
+  },
+  isReady(sessionContext) {
+    const episode = getThoughtRecordFromCase(sessionContext);
+    return Boolean(
+      episode.situation &&
+        episode.thoughts.length > 0 &&
+        episode.emotions.length > 0 &&
+        episode.bodyReactions.length > 0,
+    );
+  },
+  pruneClarificationNotes(sessionContext) {
+    return {
+      ...sessionContext,
+      unclearPoints: pruneResolvedCbtClarificationNotes(sessionContext),
+    };
+  },
+  postProcessContext(sessionContext) {
+    return syncCbtMainEmotions(sessionContext);
   },
 };

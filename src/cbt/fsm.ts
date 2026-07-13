@@ -1,4 +1,4 @@
-import { getMissingFields } from "./completenessChecker";
+import { getCbtMissingFields as getMissingFields } from "../dialogues/cbt-intake/missingFields";
 import { getProblemFromCase } from "./caseModelV3Runtime";
 import type { DialogueDecision, SessionContext } from "./sessionContext";
 import { orderedStages, type SessionStage } from "./stages";

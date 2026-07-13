@@ -1,0 +1,17 @@
+[Unit]
+Description=CBT Cogitator Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cbt-cogitator/server
+EnvironmentFile=/opt/cbt-cogitator/server/.env
+ExecStart=/usr/bin/node /opt/cbt-cogitator/server/dist/index.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+User=www-data
+Group=www-data
+
+[Install]
+WantedBy=multi-user.target

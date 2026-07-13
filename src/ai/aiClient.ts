@@ -14,10 +14,20 @@ import type {
   CaseThoughtRecordView,
 } from "../cbt/caseModelV3Runtime";
 import { stripLegacyDuplicationFields } from "../cbt/caseModelV3Runtime";
+import { firebaseAuth } from "../firebase/client";
+import { aiService } from "../services/aiService";
+import {
+  asRecord,
+  maybeRepairMojibake,
+  normalizeBoolean,
+  normalizeStringArray,
+  normalizeText,
+  normalizeWhitespace,
+} from "../utils/normalize";
 import { sanitizeAutomaticThoughts } from "../utils/thoughtSanitizer";
 import { DeepSeekProvider } from "./providers/deepSeekProvider";
 import { OpenRouterProvider } from "./providers/openRouterProvider";
-import type { AiProvider, AppAiProvider } from "./models";
+import type { AiChatParams, AiProvider, AiTransportMode, AppAiProvider } from "./models";
 
 class MockProvider implements AiProvider {
   name = "mock";
@@ -44,6 +54,29 @@ function getProvider(providerName: AppAiProvider): AiProvider {
   }
 
   return new MockProvider();
+}
+
+async function getFirebaseIdToken() {
+  const user = firebaseAuth?.currentUser;
+  return user ? user.getIdToken() : undefined;
+}
+
+async function chatWithTransport<TInput, TOutput>(
+  transport: AiTransportMode | undefined,
+  providerName: AppAiProvider,
+  params: AiChatParams<TInput>,
+) {
+  if (transport === "server") {
+    const idToken = await getFirebaseIdToken();
+    return aiService.chat<TInput, TOutput>({
+      ...params,
+      provider: providerName,
+      idToken,
+    });
+  }
+
+  const provider = getProvider(providerName);
+  return provider.chat<TInput, TOutput>(params);
 }
 
 function normalizeDeepSeekModelName(value: string) {
@@ -108,33 +141,7 @@ function getLanguageInstruction(language: TherapistSummaryInput["uiLanguage"]) {
     : "All client-facing text must be in Russian.";
 }
 
-type JsonRecord = Record<string, unknown>;
 
-function asRecord(value: unknown): JsonRecord | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonRecord)
-    : undefined;
-}
-
-function normalizeWhitespace(value: string) {
-  return value.trim().replace(/\s+/g, " ");
-}
-
-function maybeRepairMojibake(value: string) {
-  if (!/[ÐÑÃÂâ]/.test(value)) {
-    return normalizeWhitespace(value);
-  }
-
-  try {
-    const bytes = Uint8Array.from(Array.from(value).map((char) => char.charCodeAt(0) & 0xff));
-    const repaired = new TextDecoder("utf-8").decode(bytes);
-    return /[A-Za-zА-Яа-яЁё]/.test(repaired)
-      ? normalizeWhitespace(repaired)
-      : normalizeWhitespace(value);
-  } catch {
-    return normalizeWhitespace(value);
-  }
-}
 
 function splitEmotionNameAndIntensity(value: string) {
   const normalized = maybeRepairMojibake(value);
@@ -156,87 +163,7 @@ function splitEmotionNameAndIntensity(value: string) {
         : undefined,
   };
 }
-function normalizeText(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
 
-  const normalized = maybeRepairMojibake(value);
-  return normalized.length > 0 ? normalized : undefined;
-}
-
-function normalizeBoolean(value: unknown, fallback: boolean) {
-  if (typeof value === "boolean") {
-    return value;
-  }
-
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["true", "yes", "1", "да"].includes(normalized)) {
-      return true;
-    }
-    if (["false", "no", "0", "нет"].includes(normalized)) {
-      return false;
-    }
-  }
-
-  return fallback;
-}
-
-function stringFromLabeledObject(value: unknown): string | undefined {
-  const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-
-  return (
-    normalizeText(record.name) ??
-    normalizeText(record.label) ??
-    normalizeText(record.text) ??
-    normalizeText(record.rawText) ??
-    normalizeText(record.value)
-  );
-}
-
-function normalizeStringArray(value: unknown): string[] {
-  if (typeof value === "string") {
-    return normalizeText(value) ? [normalizeText(value)!] : [];
-  }
-
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => normalizeText(item) ?? stringFromLabeledObject(item))
-      .filter((item): item is string => Boolean(item));
-  }
-
-  const record = asRecord(value);
-  if (!record) {
-    return [];
-  }
-
-  return Object.entries(record)
-    .flatMap(([key, itemValue]) => {
-      if (typeof itemValue === "boolean") {
-        return itemValue ? [key] : [];
-      }
-
-      const normalizedValue = normalizeText(itemValue)?.toLowerCase();
-      if (!normalizedValue) {
-        return [];
-      }
-
-      if (["yes", "true", "unclear", "present", "mentioned", "risk"].includes(normalizedValue)) {
-        return [key];
-      }
-
-      if (["no", "false", "unknown", "none", "not mentioned"].includes(normalizedValue)) {
-        return [];
-      }
-
-      return [`${key}: ${normalizeText(itemValue)}`];
-    })
-    .filter(Boolean);
-}
 
 function normalizeEmotionArray(value: unknown) {
   if (!Array.isArray(value)) {
@@ -726,6 +653,20 @@ function syncLegacyFieldsFromCaseDataPatch(normalized: NormalizedSessionContextP
       timeframe: goal.timeframe,
     }));
   }
+
+  // Sync new fields from caseDataV3 to top-level (caseDataV3 is source of truth)
+  if (normalized.caseDataV3?.risks && !normalized.risks) {
+    normalized.risks = normalized.caseDataV3.risks;
+  }
+  if (normalized.caseDataV3?.expectations && !normalized.expectations) {
+    normalized.expectations = normalized.caseDataV3.expectations;
+  }
+  if (normalized.caseDataV3?.currentState && !normalized.currentState) {
+    normalized.currentState = normalized.caseDataV3.currentState;
+  }
+  if (normalized.caseDataV3?.agendaItems && !normalized.agendaItems) {
+    normalized.agendaItems = normalized.caseDataV3.agendaItems;
+  }
 }
 
 function syncCaseDataPatchFromLegacyFields(normalized: NormalizedSessionContextPatch) {
@@ -794,6 +735,20 @@ function syncCaseDataPatchFromLegacyFields(normalized: NormalizedSessionContextP
       behavioralVersion: goal.behavioralVersion,
       timeframe: goal.timeframe,
     }));
+  }
+
+  // Sync new fields from top-level to caseDataV3 (top-level is source of truth during migration)
+  if (normalized.risks) {
+    caseDataV3.risks = normalized.risks;
+  }
+  if (normalized.expectations) {
+    caseDataV3.expectations = normalized.expectations;
+  }
+  if (normalized.currentState) {
+    caseDataV3.currentState = normalized.currentState;
+  }
+  if (normalized.agendaItems) {
+    caseDataV3.agendaItems = normalized.agendaItems;
   }
 
   if (Object.keys(caseDataV3).length > 0) {
@@ -987,8 +942,7 @@ function normalizeSummaryResult(raw: unknown) {
 }
 
 export async function extractWithAi(input: TherapistSummaryInput) {
-  const provider = getProvider(input.provider);
-  const raw = await provider.chat<TherapistSummaryInput, unknown>({
+  const raw = await chatWithTransport<TherapistSummaryInput, unknown>(input.aiTransport, input.provider, {
     model: getExtractionModel(input.provider),
     systemPrompt: buildExtractorPrompt(),
     userPrompt:
@@ -1002,8 +956,7 @@ export async function extractWithAi(input: TherapistSummaryInput) {
 }
 
 export async function decideWithAi(input: TherapistSummaryInput) {
-  const provider = getProvider(input.provider);
-  const raw = await provider.chat<TherapistSummaryInput, unknown>({
+  const raw = await chatWithTransport<TherapistSummaryInput, unknown>(input.aiTransport, input.provider, {
     model: getDefaultModel(input.provider),
     systemPrompt: buildDialoguePolicyPrompt(),
     userPrompt:
@@ -1016,8 +969,7 @@ export async function decideWithAi(input: TherapistSummaryInput) {
 }
 
 export async function summarizeWithAi(input: TherapistSummaryInput) {
-  const provider = getProvider(input.provider);
-  const raw = await provider.chat<TherapistSummaryInput, unknown>({
+  const raw = await chatWithTransport<TherapistSummaryInput, unknown>(input.aiTransport, input.provider, {
     model: getSummaryModel(input.provider),
     systemPrompt: buildSummarizerPrompt(),
     userPrompt: `Prepare the therapist summary. ${getLanguageInstruction(input.uiLanguage)}`,

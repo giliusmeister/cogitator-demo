@@ -28,6 +28,7 @@ export function TherapistSummary({
     interpretation: copy.rawStatementInterpretation,
     metaphor: copy.rawStatementMetaphor,
     state: copy.rawStatementState,
+    "thought-like": copy.rawStatementThoughtLike ?? "thought-like",
     unknown: copy.rawStatementUnknown,
   } as const;
 

@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import type { AppAiProvider } from "../ai/models";
 import type { ChatMessage, SessionContext } from "../cbt/sessionContext";
+import { createEmptySlotState } from "../cbt/slotModel";
 import type { WorkflowStep } from "../workflow/steps";
 import { firebaseDb } from "./client";
 
@@ -127,6 +128,7 @@ function attachRuntime(
         thoughtStatus: runtime?.intake.thoughtStatus ?? "unknown",
         emotionClarificationNeeded: runtime?.intake.emotionClarificationNeeded ?? false,
         rawStatements: runtime?.intake.rawStatements ?? [],
+        slotState: runtime?.intake.slotState ?? createEmptySlotState(),
       },
       cognitiveEvaluation: {
         completedThoughtIds: runtime?.cognitiveEvaluation.completedThoughtIds ?? [],
@@ -172,6 +174,12 @@ export async function checkFirebaseReachable(ownerUid: string) {
   await getDoc(getSessionRef(ownerUid, "__reachability__"));
 }
 
+function estimateDocumentSizeBytes(doc: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(doc)).length;
+}
+
+const FIRESTORE_DOC_SIZE_LIMIT = 1024 * 1024; // 1 MB
+
 export async function saveSessionSnapshot({
   sessionId,
   ownerUid,
@@ -186,26 +194,33 @@ export async function saveSessionSnapshot({
   const sessionRef = getSessionRef(ownerUid, sessionId);
   const separated = separateRuntime(sessionContext);
 
-  await setDoc(
-    sessionRef,
-    sanitizeForFirestore({
-      sessionId,
-      ownerUid,
-      provider,
-      currentWorkflowStep,
-      sessionContext: separated.sessionContext,
-      runtime: separated.runtime,
-      messages,
-      summaryMarkdown,
-      history: history.map(serializeSnapshot),
-      historyIndex,
-      snapshotCount: history.length,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      clientUpdatedAt: new Date().toISOString(),
-    }),
-    { merge: true },
-  );
+  const docData = sanitizeForFirestore({
+    sessionId,
+    ownerUid,
+    provider,
+    currentWorkflowStep,
+    sessionContext: separated.sessionContext,
+    runtime: separated.runtime,
+    messages,
+    summaryMarkdown,
+    history: history.map(serializeSnapshot),
+    historyIndex,
+    snapshotCount: history.length,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    clientUpdatedAt: new Date().toISOString(),
+  });
+
+  const estimatedSize = estimateDocumentSizeBytes(docData);
+  if (estimatedSize > FIRESTORE_DOC_SIZE_LIMIT) {
+    const sizeMB = (estimatedSize / (1024 * 1024)).toFixed(2);
+    console.warn(
+      `Firestore document too large: ~${sizeMB} MB (limit 1 MB). ` +
+      `History has ${history.length} snapshots. Consider pruning old snapshots.`,
+    );
+  }
+
+  await setDoc(sessionRef, docData, { merge: true });
 }
 
 export async function listSavedSessions(ownerUid: string): Promise<SavedSessionListItem[]> {

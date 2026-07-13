@@ -9,12 +9,75 @@ import {
   updateProblemInCase,
   updateThoughtRecordInCase,
 } from "../../cbt/caseModelV3Runtime";
-import { classifyAffectivePhrase, extractCanonicalEmotions } from "../../utils/affectNormalizer";
+import type { SlotState } from "../../cbt/slotModel";
+import {
+  updateSlot,
+  markSlotFilled,
+  isSlotEmpty,
+} from "../../cbt/slotModel";
+import {
+  extractCanonicalEmotions,
+  hasThoughtMarker,
+  extractAutomaticThoughts,
+  looksLikeBodyReaction,
+  looksLikeNoBodyReaction,
+  extractBodyReactions,
+  normalizeBodyReactions,
+  looksLikeBehavior,
+  looksLikeConsequence,
+  classifyRawThoughtStatement,
+} from "../../normalizer";
+import { normalizeWhitespace, uniqueStrings } from "../../utils/normalize";
 import { sanitizeAutomaticThoughts } from "../../utils/thoughtSanitizer";
 
+const COMMON_WORDS = new Set([
+  // RU
+  "привет", "здравствуйте", "здравствуй", "пожалуйста", "хорошо", "плохо",
+  "тревога", "злость", "страх", "паника", "стресс", "устал", "боль",
+  "не знаю", "нормально", "интересно", "понятно", "спасибо",
+  "да", "нет", "ок", "ладно", "ага", "угу",
+  "просто", "кстати", "короче", "блин", "черт",
+  "помогите", "помощь", "нужна помощь",
+  // EN
+  "hello", "hi", "hey", "please", "thanks", "thank you", "sorry",
+  "good", "bad", "fine", "okay", "yes", "no",
+  "anxious", "angry", "scared", "stressed", "tired",
+  "don't know", "normal", "interesting", "got it", "understood",
+  "help", "need help", "worried", "confused", "sad",
+]);
+
 function extractName(message: string): string | undefined {
-  const match = message.match(/(?:меня зовут|я|обращайтесь ко мне|my name is|call me|i am)\s+([А-ЯA-ZЁ][а-яa-zё-]+)/i);
-  return match?.[1];
+  const trimmed = message.trim();
+
+  // Explicit name declarations: "Меня зовут Илья", "Обращайтесь ко мне Вика"
+  const explicitMatch = trimmed.match(
+    /(?:меня зовут|обращайтесь ко мне|my name is|call me|i'm|i am)\s+([А-ЯA-ZЁ][а-яa-zё-]+(?:\s+[А-ЯA-ZЁ][а-яa-zё-]+)?)$/i,
+  );
+  if (explicitMatch?.[1]) {
+    return explicitMatch[1].trim();
+  }
+
+  // "я NAME" pattern — require that the response is ONLY "я NAME"
+  const yaMatch = trimmed.match(/^я\s+([А-ЯA-ZЁ][а-яa-zё-]+(?:\s+[А-ЯA-ZЁ][а-яa-zё-]+)?)$/i);
+  if (yaMatch?.[1]) {
+    const candidate = yaMatch[1].trim();
+    const lower = candidate.toLowerCase();
+    if (!COMMON_WORDS.has(lower) && candidate.length >= 2 && candidate.length <= 30) {
+      return candidate;
+    }
+  }
+
+  // Standalone name: single word or "FirstName LastName" with proper capitalization
+  const standaloneMatch = trimmed.match(/^([А-ЯA-ZЁ][а-яa-zё-]+(?:\s+[А-ЯA-ZЁ][а-яa-zё-]+)?)$/);
+  if (standaloneMatch?.[1]) {
+    const candidate = standaloneMatch[1].trim();
+    const lower = candidate.toLowerCase();
+    if (!COMMON_WORDS.has(lower) && candidate.length >= 2 && candidate.length <= 30) {
+      return candidate;
+    }
+  }
+
+  return undefined;
 }
 
 function usesTenPointScale(text: string | undefined) {
@@ -72,12 +135,8 @@ function extractAllScores(message: string, previousPrompt?: string) {
     .map((score) => normalizeScoreToHundred(score, message, previousPrompt));
 }
 
-function extractEmotions(message: string): string[] {
-  return extractCanonicalEmotions(message);
-}
-
 function normalizeSentence(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
+  return normalizeWhitespace(value);
 }
 
 function escapeRegExp(value: string) {
@@ -92,125 +151,6 @@ function stripFragmentOnce(source: string, fragment: string) {
     .trim()
     .replace(/[,-]\s*$/u, "")
     .trim();
-}
-
-function extractPrimaryThought(message: string) {
-  const normalized = normalizeSentence(message);
-  const splitters = [
-    /,?\s*(?:и\s+)?(?:появил(?:ась|ись|ось)|появились|почувствовал(?:а)?|почувствовала|возник(?:ла|ли|ло)|испытал(?:а)?|felt|then felt)\b/iu,
-    /,?\s*(?:и\s+)?(?:меня\s+)?(?:сразу\s+)?накрыл(?:о|а|и)?\b/iu,
-  ];
-  const trimMixedEmotionTail = (value: string) =>
-    value
-      .replace(/,?\s*(?:и\s+)?(?:меня\s+)?(?:сразу\s+)?накрыл(?:о|а|и)?\s+.*$/iu, "")
-      .trim()
-      .replace(/[,-]\s*$/u, "")
-      .trim();
-
-  for (const splitter of splitters) {
-    const match = normalized.match(splitter);
-    if (match && match.index !== undefined && match.index > 0) {
-      return trimMixedEmotionTail(
-        normalized
-          .slice(0, match.index)
-          .trim()
-          .replace(/\bчто я\s+меня\b/iu, "что меня"),
-      );
-    }
-  }
-
-  return trimMixedEmotionTail(
-    normalized.replace(/\bчто я\s+меня\b/iu, "что меня"),
-  );
-}
-
-function splitThoughtCandidates(message: string) {
-  return message
-    .split(/\r?\n|[;•]/u)
-    .map((item) => normalizeSentence(item))
-    .filter(Boolean)
-    .flatMap((item) =>
-      item
-        .split(/\s+(?:а еще|ещ[её]|also)\s+/iu)
-        .map((part) => normalizeSentence(part))
-        .filter(Boolean),
-    );
-}
-
-function extractAutomaticThoughts(message: string) {
-  const candidates = splitThoughtCandidates(message);
-  const normalizedCandidates = candidates.length > 0 ? candidates : [normalizeSentence(message)];
-
-  return uniqueStrings(
-    normalizedCandidates
-      .map((item) => extractPrimaryThought(item))
-      .map((item) => item.replace(/^(?:мысли?|thoughts?)\s*[:\-]\s*/iu, "").trim())
-      .filter(Boolean),
-  );
-}
-
-function hasThoughtMarker(text: string) {
-  const lower = normalizeSentence(text).toLowerCase();
-  return [
-    "что ",
-    "если ",
-    "я не ",
-    "мне не ",
-    "меня не ",
-    "не справ",
-    "не успева",
-    "не умею",
-    "не получится",
-    "долж",
-    "надо",
-    "обязан",
-    "нельзя",
-    "это значит",
-    "со мной",
-    "i can't",
-    "i am not",
-    "i'm not",
-    "i won't",
-    "not coping",
-    "i am not coping",
-    "it means",
-    "should",
-    "must",
-  ].some((marker) => lower.includes(marker));
-}
-
-function classifyRawThoughtStatementKind(text: string) {
-  const affectiveKind = classifyAffectivePhrase(text);
-  if (affectiveKind !== "unknown") {
-    return affectiveKind;
-  }
-
-  if (hasThoughtMarker(text)) {
-    return "interpretation";
-  }
-
-  return "unknown";
-}
-
-function extractBodyReactionsFromMessage(message: string) {
-  const normalized = normalizeSentence(message);
-  return normalized
-    .split(/\s+(?:и|and)\s+/iu)
-    .map((item) => item.trim().replace(/^[,.;:]+|[,.;:]+$/g, ""))
-    .filter(Boolean);
-}
-
-function normalizeBodyReaction(value: string) {
-  return normalizeSentence(value)
-    .replace(/\bучашается\b/iu, "учащается");
-}
-
-function normalizeBodyReactions(values: string[]) {
-  return uniqueStrings(
-    values
-      .map((value) => normalizeBodyReaction(value))
-      .filter(Boolean),
-  );
 }
 
 function extractTimePlacePeople(message: string): string | undefined {
@@ -325,10 +265,6 @@ function extractSituationCore(message: string, timePlacePeople?: string) {
     .trim();
 
   return normalized || normalizeSentence(message);
-}
-
-function uniqueStrings(values: string[]) {
-  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
 }
 
 function sameEmotionName(left: string, right: string) {
@@ -463,102 +399,10 @@ function mergeEmotionUpdates(
   return nextEmotions;
 }
 
-export function looksLikeBodyReactionMessage(message: string) {
-  const lower = message.toLowerCase();
-  return [
-    "сердц",
-    "давлен",
-    "дрож",
-    "напряж",
-    "ком в горле",
-    "сдав",
-    "тошнот",
-    "поте",
-    "жар",
-    "холод",
-    "дыш",
-    "дыхани",
-    "груд",
-    "голов",
-    "в теле",
-    "в груди",
-    "heart",
-    "pulse",
-    "pressure",
-    "shak",
-    "tense",
-    "nause",
-    "sweat",
-    "breath",
-    "chest",
-    "body felt",
-  ].some((marker) => lower.includes(marker));
-}
-
-function looksLikeNoBodyReactionMessage(message: string) {
-  const normalized = normalizeSentence(message).toLowerCase();
-  return [
-    "не замечала",
-    "не заметила",
-    "ничего не замечала",
-    "ничего не заметила",
-    "ничего особенного",
-    "не помню",
-    "nothing",
-    "nothing specific",
-    "i didn't notice anything",
-    "i did not notice anything",
-    "not really",
-  ].includes(normalized);
-}
-
-export function looksLikeBehaviorMessage(message: string) {
-  const lower = message.toLowerCase();
-  return [
-    "я сделал",
-    "я попыт",
-    "я старал",
-    "я отвлек",
-    "я переключ",
-    "я уш",
-    "я избег",
-    "я сказал",
-    "я промолч",
-    "i tried",
-    "i did",
-    "i avoided",
-    "i left",
-    "i distracted",
-    "i switched",
-    "i said",
-    "i kept silent",
-  ].some((marker) => lower.includes(marker));
-}
-
-export function looksLikeConsequenceMessage(message: string) {
-  const lower = message.toLowerCase();
-  return [
-    "стало",
-    "уменьш",
-    "усилил",
-    "прошло",
-    "успоко",
-    "привело",
-    "в итоге",
-    "потом",
-    "позже",
-    "теперь",
-    "осталось",
-    "result",
-    "after that",
-    "later",
-    "afterwards",
-    "calmed",
-    "reduced",
-    "led to",
-    "since then",
-  ].some((marker) => lower.includes(marker));
-}
+export const looksLikeBodyReactionMessage = looksLikeBodyReaction;
+export const looksLikeNoBodyReactionMessage = looksLikeNoBodyReaction;
+export const looksLikeBehaviorMessage = looksLikeBehavior;
+export const looksLikeConsequenceMessage = looksLikeConsequence;
 
 function syncCbtCaseModel(sessionContext: SessionContext): SessionContext {
   const duplicationReadModel = deriveCaseDuplicationReadModel(sessionContext);
@@ -605,6 +449,90 @@ function applyCaseDuplicationPatch(
 
   return nextSessionContext;
 }
+
+export function extractSlotStateUpdate(
+  sessionContext: SessionContext,
+  message: string,
+): SlotState {
+  const currentSlotState = sessionContext.runtime.intake.slotState;
+  const stage = sessionContext.meta.stage;
+  const score = extractScore(message);
+  const emotions = extractCanonicalEmotions(message);
+  const acceptedThoughts = extractAutomaticThoughts(message).filter(hasThoughtMarker);
+  const hasBody = looksLikeBodyReactionMessage(message);
+  const hasBehavior = looksLikeBehaviorMessage(message);
+  const hasConsequence = looksLikeConsequenceMessage(message);
+
+  const episode = deriveCaseDuplicationReadModel(sessionContext).recentEpisode;
+
+  let next = currentSlotState;
+
+  if ((stage === "EPISODE_SELECTION" || stage === "CBT_SITUATION") && message.trim().length > 0) {
+    if (isSlotEmpty(next, "situation")) {
+      next = markSlotFilled(next, "situation", "reported");
+      next = updateSlot(next, "situation", {
+        addRawStatement: { text: message.trim(), kind: "unknown" },
+      });
+    }
+  }
+
+  if (acceptedThoughts.length > 0 && isSlotEmpty(next, "thought")) {
+    next = markSlotFilled(next, "thought", "reported");
+    for (const thought of acceptedThoughts) {
+      next = updateSlot(next, "thought", {
+        addRawStatement: { text: thought, kind: "thought-like" },
+      });
+    }
+  }
+
+  if (emotions.length > 0 || (score !== undefined && episode.emotions.length > 0)) {
+    if (isSlotEmpty(next, "emotion")) {
+      next = markSlotFilled(next, "emotion", "reported");
+      for (const name of emotions) {
+        next = updateSlot(next, "emotion", {
+          addRawStatement: { text: name, kind: "emotion" },
+        });
+      }
+    }
+  }
+
+  if (hasBody && isSlotEmpty(next, "body")) {
+    next = markSlotFilled(next, "body", "reported");
+    const bodyParts = extractBodyReactions(message);
+    for (const part of bodyParts) {
+      next = updateSlot(next, "body", {
+        addRawStatement: { text: part, kind: "state" },
+      });
+    }
+  }
+
+  if (hasBehavior && isSlotEmpty(next, "behavior")) {
+    next = markSlotFilled(next, "behavior", "reported");
+    next = updateSlot(next, "behavior", {
+      addRawStatement: { text: message.trim(), kind: "unknown" },
+    });
+  }
+
+  if (hasConsequence && isSlotEmpty(next, "consequences")) {
+    next = markSlotFilled(next, "consequences", "reported");
+    next = updateSlot(next, "consequences", {
+      addRawStatement: { text: message.trim(), kind: "unknown" },
+    });
+  }
+
+  if (message.trim().toLowerCase() === "не замечала" || message.trim().toLowerCase() === "не заметила" ||
+      message.trim().toLowerCase() === "nothing" || message.trim().toLowerCase() === "nothing specific") {
+    if (isSlotEmpty(next, "body")) {
+      next = markSlotFilled(next, "body", "reported");
+      next = updateSlot(next, "body", {
+        addRawStatement: { text: message.trim(), kind: "unknown" },
+      });
+    }
+  }
+
+  return next;
+}
+
 export function extractLocalCbtPatch(
   sessionContext: SessionContext,
   message: string,
@@ -613,14 +541,14 @@ export function extractLocalCbtPatch(
   const stage = sessionContext.meta.stage;
   const lower = message.toLowerCase();
   const score = extractScore(message, previousPrompt);
-  const emotions = extractEmotions(message);
+  const emotions = extractCanonicalEmotions(message);
   const duplicationReadModel = deriveCaseDuplicationReadModel(sessionContext);
   const currentMainComplaint = duplicationReadModel.mainComplaint;
   const currentRecentEpisode = duplicationReadModel.recentEpisode;
   const patch: Partial<SessionContext> = {};
 
   if (stage === "START") {
-    patch.clientName = extractName(message) ?? normalizeSentence(message);
+    patch.clientName = extractName(message);
     return patch;
   }
 
@@ -697,6 +625,7 @@ export function extractLocalCbtPatch(
       runtime: {
         ...nextSessionContext.runtime,
         intake: {
+          ...nextSessionContext.runtime.intake,
           thoughtInquiryCount:
             acceptedThoughts.length > 0
               ? nextSessionContext.runtime.intake.thoughtInquiryCount
@@ -709,7 +638,7 @@ export function extractLocalCbtPatch(
           rawStatements: shouldStoreRawStatement
             ? uniqueStrings([...existingRawStatements.map((item) => item.text), normalizedMessage]).map((text) => ({
                 text,
-                kind: classifyRawThoughtStatementKind(text),
+                kind: classifyRawThoughtStatement(text),
               }))
             : existingRawStatements,
         },
@@ -827,7 +756,7 @@ export function extractLocalCbtPatch(
           score,
         ),
         bodyReactions: (hasBodyContent || hasExplicitNoBodyContent)
-          ? extractBodyReactionsFromMessage(message)
+          ? extractBodyReactions(message)
           : currentRecentEpisode.bodyReactions,
       },
     });
@@ -842,7 +771,7 @@ export function extractLocalCbtPatch(
       return applyCaseDuplicationPatch(sessionContext, {
         recentEpisode: {
           ...currentRecentEpisode,
-          bodyReactions: extractBodyReactionsFromMessage(message),
+          bodyReactions: extractBodyReactions(message),
         },
       });
     }

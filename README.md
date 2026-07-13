@@ -1,11 +1,12 @@
 # CBT Cogitator
 
-Веб-приложение для структурированного вводного CBT-интервью. В пользовательском интерфейсе это психологический помощник: он ведет диалог по шагам, собирает `sessionContext`, отслеживает риски, сохраняет сессию в Firebase и формирует краткое резюме для терапевта.
+Веб-приложение для структурированного наблюдения за когнитивными, эмоциональными и поведенческими процессами в формате CBT-интервью. В пользовательском интерфейсе — наблюдательный диалоговый протокол: он ведет диалог по слотам, собирает `sessionContext`, отслеживает риски, сохраняет сессию в Firebase и формирует краткое резюме для терапевта.
 
 ## Что уже реализовано
 
 - React + TypeScript + Vite
-- `SessionContext`, FSM этапов и `completeness checker`
+- `SessionContext`, FSM этапов и слот-система (non-linear slot-based intake)
+- нормализатор (`src/normalizer/`) — классификаторы body, behavior, consequence, thought с конфигурируемыми лексиконами
 - `risk checker` с кризисным ответом и остановкой обычного сценария
 - AI layer с провайдерами `mock`, `openrouter`, `deepseek`
 - реальные AI-вызовы для extraction, dialogue policy и therapist summary
@@ -20,10 +21,15 @@
 - экспорт резюме в Markdown
 - приблизительная оценка токенов
 - серверные шаблоны для `Nginx` proxy + `systemd`
+- `caseDataV3` как единый источник правды для восстановления снапшотов
 
 ## Как сейчас устроены протоколы
 
 - первый протокол (`thought record`) собирает ситуацию, автоматические мысли, эмоции, телесные реакции, поведение и последствия и сохраняет их в `SessionContext`
+- заполнение идёт по слотам ( Situation, Thought, Emotion, Body, Behavior, Consequences ) — не по фиксированной последовательности, а в том порядке, в котором пользователь предоставляет данные
+- приложение не требует от пользователя немедленно назвать автоматическую мысль — если мысль пока не выделяется, эпизод всё равно считается собранным и работа продолжается
+- эмоция может быть входной точкой: сначала описывается переживание, потом — ситуация и мысль
+- после двух неудачных попыток вопроса о мысли меняется когнитивный «угол атаки» (вопрос о значении, об эмоции, о теле)
 - второй протокол (`cognitive evaluation`) берет список автоматических мыслей из первого этапа и, если мыслей несколько, проходит их по циклу по одной
 - во втором протоколе показывается явный прогресс вида `Мысль 2 из 3`
 - после завершения цикла выводится короткое финальное сообщение о том, что разбор всех мыслей завершён
@@ -73,6 +79,8 @@ VITE_OPENROUTER_RETRY_DELAY_MS=1500
 
 `openrouter/free` поддерживается как диспетчер бесплатных моделей, поэтому приложение не привязано к одной конкретной free-модели.
 
+`VITE_OPENROUTER_MAX_RETRIES` и `VITE_OPENROUTER_RETRY_DELAY_MS` относятся к прямым вызовам OpenRouter из браузера в `local`-режиме.
+
 ### DeepSeek
 
 ```env
@@ -88,7 +96,26 @@ VITE_DEEPSEEK_RETRY_DELAY_MS=1500
 
 Если модель записана как `deepseek-v4-pro[1m]` или `deepseek-v4-flash[1m]`, приложение автоматически убирает суффикс и отправляет корректное API-имя.
 
-Важно: хранить AI-ключи во фронтенде допустимо только для локальной разработки. Для production нужен backend/proxy.
+`VITE_DEEPSEEK_MAX_RETRIES` и `VITE_DEEPSEEK_RETRY_DELAY_MS` относятся к прямым вызовам DeepSeek из браузера в `local`-режиме.
+
+Важно: хранить AI-ключи во фронтенде допустимо только для локальной разработки. Для production используйте `server/` как AI proxy.
+
+### Server Mode
+
+```env
+VITE_AI_TRANSPORT=server
+VITE_AI_API_BASE_URL=https://your-vps.example.com
+VITE_AI_SERVER_MAX_RETRIES=2
+VITE_AI_SERVER_RETRY_DELAY_MS=1500
+```
+
+Здесь логика другая:
+
+- `VITE_AI_TRANSPORT=server` переключает клиент на backend endpoint `/api/ai/chat`
+- `VITE_AI_API_BASE_URL` задает базовый URL сервера, если он отличается от текущего origin
+- `VITE_AI_SERVER_MAX_RETRIES` и `VITE_AI_SERVER_RETRY_DELAY_MS` управляют клиентскими повторами именно в `server`-mode, когда backend вернул финальный `429`
+
+Отдельно от этого сам backend тоже может делать свои повторы по `429` через настройки в `server/.env`.
 
 ## Firebase
 
@@ -155,16 +182,24 @@ firebase deploy --only firestore:rules
 Для первой серверной схемы добавлена папка [server/README.md](C:/Users/iparshikov/projects/cbt-cogitator/server/README.md) с готовыми шаблонами:
 
 - `server/nginx/cbt-cogitator.conf.template`
-- `server/systemd/cbt-cogitator-preview.service`
-- `server/deploy.env.example`
+- `server/systemd/cbt-cogitator-server.service`
+- `server/.env.example`
 
-Ключевая переменная для порта:
+Для фронтенда и локального `vite` используются:
 
 ```env
 APP_PORT=4173
 ```
 
-Она используется в `vite.config.ts` для `dev` и `preview`, а на сервере тем же значением можно заполнить `nginx proxy_pass`.
+Она используется в `vite.config.ts` для `dev` и `preview`.
+
+Для Node AI proxy в `server/.env` используется отдельная переменная:
+
+```env
+PORT=3001
+```
+
+Шаблон `systemd` для backend запускает `node dist/index.js` напрямую, без `bash` и `npm run start`, чтобы сервис корректно завершался через `systemd stop`.
 
 ## Структура проекта
 
@@ -173,8 +208,11 @@ src/
   ai/
   cbt/
   components/
+  dialogue-core/
+  dialogues/
   firebase/
   i18n/
+  normalizer/
   pages/
   prompts/
   store/
@@ -183,6 +221,37 @@ server/
   nginx/
   systemd/
 ```
+
+## Firebase CLI
+
+Для инспекции сессий из командной строки:
+
+```powershell
+cd server
+npx ts-node src/cli.ts list <uid>                              # список сессий
+npx ts-node src/cli.ts get <uid> <sessionId>                   # детали сессии
+npx ts-node src/cli.ts export <uid> <sessionId> --format json  # экспорт в JSON
+npx ts-node src/cli.ts export <uid> <sessionId> --format md    # экспорт в Markdown
+npx ts-node src/cli.ts search <uid> <query>                    # поиск по содержимому
+```
+
+Требует `FIREBASE_SERVICE_ACCOUNT_PATH` или `FIREBASE_SERVICE_ACCOUNT_JSON` в `server/.env`.
+
+## Test Coverage
+
+| Protocol | File | Tests | Scenarios |
+|----------|------|-------|-----------|
+| Thought Record (intake) | `dialogueRegression.test.ts` | 18 | emotion-first, body-first, mixed, no-thought, deferred, short answers, no consequences, thought recovery, caseDataV3 snapshot |
+| Cognitive Evaluation | `dialogueRegression.test.ts` | 7 | full cycle, neutral usefulness, restart, action-plan rejection, hybrid thought, auto-trimmed |
+| Belief Work | `dialogueRegression.test.ts` | 20 | downward arrow, belief evaluation, adaptive belief, homework, multi-step, edge cases |
+| Slot model | `slotModel.test.ts` | 11 | slot state transitions, completeness |
+| Slot extraction | `slotStateExtraction.test.ts` | 9 | body, behavior, consequence, thought extraction |
+| Session store | `sessionStore.test.ts` | 15 | caseDataV3 snapshot, round-trip, restoreSession sync |
+| AI proxy (server) | `ai-chat.test.ts` | 6 | proxy, rate limit, auth, empty content |
+| Normalization | `normalize.test.ts` | 28 | text normalization, unique strings |
+| Other | `runtime.test.ts`, `aiService.test.ts`, `health.test.ts` | 6 | extraction, service, health |
+
+**Total: 121 tests (114 frontend + 7 server)**
 
 ## Статус TODO
 
@@ -194,13 +263,15 @@ server/
 - добавлен слой Firestore rules под пользовательскую модель доступа
 - эвристический extraction заменен на реальные AI-вызовы
 - добавлена первичная подготовка к серверному деплою через `Nginx` proxy
+- добавлены тесты для 20+ учебных сценариев (включая emotion-first, body-first, mixed multi-slot, thought recovery)
+- реализована слот-система (non-linear slot-based intake) с классификаторами и адаптивными вопросами
+- `caseDataV3` как единый источник правды для снапшотов
 
 ### Еще осталось
 
-- добавить тесты для 5-10 учебных сценариев
-- вынести production-доступ к AI за backend/proxy
+- довести production-конфигурацию `server/` и `nginx` под реальный домен
 - при желании разделить роли `therapist/admin/client`, если понадобится не только личное хранение
-- при желании заменить `vite preview` на более production-friendly схему раздачи
+- при желании раздавать `dist/` напрямую через `nginx`, если AI proxy нужен отдельно от фронтенда
 
 ## Полезные команды
 

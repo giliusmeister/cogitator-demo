@@ -9,7 +9,8 @@ import type {
   MissingFieldsParams,
 } from "../../dialogue-core/types";
 import type { SessionContext } from "../../cbt/sessionContext";
-import type { SessionStage } from "../../cbt/stages";
+import { listBeliefsFromCase, listThoughtReviewsFromCase, listAdaptiveThoughtsFromCase } from "../../cbt/caseModelV3Runtime";
+import { orderedBeliefWorkStages, type SessionStage } from "../../cbt/stages";
 import type { UiLanguage } from "../../i18n/ui";
 import { buildBeliefWorkStageBridge, decideBeliefWorkNextStep } from "./flow";
 import { getBeliefWorkMissingFields } from "./missingFields";
@@ -18,6 +19,7 @@ import {
   extractLocalBeliefWorkPatch,
   mergeBeliefWorkContext,
   prepareBeliefWorkContext,
+  pruneResolvedBeliefWorkClarificationNotes,
 } from "./runtime";
 import type { CbtBeliefWorkContext } from "./types";
 
@@ -86,6 +88,7 @@ export const beliefWorkDefinition: DialogueDefinition<CbtBeliefWorkContext> = {
   version: 1,
   title: "Belief Work",
   stages: beliefWorkStages,
+  orderedStages: orderedBeliefWorkStages,
   createInitialBaseContext() {
     return {
       risks: {
@@ -140,6 +143,15 @@ export const beliefWorkDefinition: DialogueDefinition<CbtBeliefWorkContext> = {
   },
   decideLegacyNextStep(sessionContext, language) {
     return decideBeliefWorkNextStep(sessionContext, language);
+  },
+  isReady(sessionContext) {
+    return listBeliefsFromCase(sessionContext).length > 0 || listThoughtReviewsFromCase(sessionContext).length > 0 || listAdaptiveThoughtsFromCase(sessionContext).length > 0;
+  },
+  pruneClarificationNotes(sessionContext) {
+    return {
+      ...sessionContext,
+      unclearPoints: pruneResolvedBeliefWorkClarificationNotes(sessionContext),
+    };
   },
 };
 

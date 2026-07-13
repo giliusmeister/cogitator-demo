@@ -15,3 +15,4 @@ export interface AiProvider {
 }
 
 export type AppAiProvider = "mock" | "openrouter" | "deepseek";
+export type AiTransportMode = "local" | "server";

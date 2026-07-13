@@ -63,11 +63,7 @@ function getSaveLabel(saveState: SaveState, language: UiLanguage) {
 }
 
 function getDefaultAuthErrorMessage(language: UiLanguage) {
-  if (language === "en") {
-    return "Failed to sign in with email and password.";
-  }
-
-  return "Не удалось войти по email и паролю.";
+  return getUiCopy(language).authFailed;
 }
 
 function getConnectionLabel(params: {
@@ -170,7 +166,7 @@ export function FirebaseSessionPanel({
       } catch (error) {
         setSaveState("error");
         setSaveError(
-          error instanceof Error ? error.message : "Failed to save the session.",
+          error instanceof Error ? error.message : copy.saveFailed,
         );
       } finally {
         if (inFlightVersionRef.current === nextSave.saveVersion) {
@@ -212,7 +208,7 @@ export function FirebaseSessionPanel({
       setSavedSessions(items);
     } catch (error) {
       setSaveError(
-        error instanceof Error ? error.message : "Failed to load saved sessions.",
+        error instanceof Error ? error.message : copy.loadFailed,
       );
     } finally {
       setIsLoadingSessions(false);
@@ -328,13 +324,13 @@ export function FirebaseSessionPanel({
     try {
       const savedSession = await loadSavedSession(user.uid, targetSessionId);
       if (!savedSession) {
-        throw new Error("Сессия не найдена в Firebase.");
+        throw new Error(copy.sessionNotFound);
       }
 
       onRestoreSession(savedSession);
     } catch (error) {
       setSaveError(
-        error instanceof Error ? error.message : "Failed to restore the session.",
+        error instanceof Error ? error.message : copy.restoreFailed,
       );
     } finally {
       setIsLoadingSessions(false);
@@ -360,7 +356,7 @@ export function FirebaseSessionPanel({
           })}
         </div>
         <div>{getSaveLabel(saveState, language)}</div>
-        <div>{language === "en" ? "Snapshots" : "Снапшоты"}: {history.length}</div>
+        <div>{copy.snapshots}: {history.length}</div>
       </div>
       {!isFirebaseConfigured ? (
         <p style={{ color: "#4f5b70" }}>{copy.firebaseNeedConfig}</p>

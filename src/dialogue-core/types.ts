@@ -1,4 +1,4 @@
-﻿import type { AppAiProvider } from "../ai/models";
+import type { AppAiProvider } from "../ai/models";
 import type {
   ChatMessage,
   DialogueDecision,
@@ -113,6 +113,7 @@ export interface DialogueDefinition<TContext> {
   version: number;
   title: string;
   stages: DialogueStageDefinition<TContext>[];
+  orderedStages: string[];
   createInitialContext(): TContext;
   createInitialBaseContext(): Omit<BaseSessionContext, "meta">;
   extractLocal(params: ExtractLocalParams<TContext>): Partial<TContext>;
@@ -122,6 +123,11 @@ export interface DialogueDefinition<TContext> {
   buildBridge?(params: BuildBridgeParams<TContext>): string | undefined;
   buildSummary(params: BuildSummaryParams<TContext>): string;
   repairForSummary?(context: TContext): TContext;
+  // Protocol hooks — replace hardcoded if/else in store
+  isReady?(sessionContext: SessionContext): boolean;
+  placeholderMessage?(language: UiLanguage): string;
+  pruneClarificationNotes?(sessionContext: SessionContext): SessionContext;
+  postProcessContext?(sessionContext: SessionContext): SessionContext;
   createInitialLegacySessionContext?(): SessionContext;
   extractLegacySessionPatch?(params: {
     sessionContext: SessionContext;

@@ -9,7 +9,8 @@ import type {
   MissingFieldsParams,
 } from "../../dialogue-core/types";
 import type { SessionContext } from "../../cbt/sessionContext";
-import type { SessionStage } from "../../cbt/stages";
+import { listAdaptiveThoughtsFromCase, listThoughtReviewsFromCase } from "../../cbt/caseModelV3Runtime";
+import { orderedCognitiveEvaluationStages, type SessionStage } from "../../cbt/stages";
 import type { UiLanguage } from "../../i18n/ui";
 import { buildCognitiveEvaluationStageBridge, decideCognitiveEvaluationNextStep } from "./flow";
 import { getCognitiveEvaluationMissingFields } from "./missingFields";
@@ -79,6 +80,7 @@ export const cognitiveEvaluationDefinition: DialogueDefinition<CbtCognitiveEvalu
   version: 1,
   title: "Automatic Thought Evaluation",
   stages: cognitiveEvaluationStages,
+  orderedStages: orderedCognitiveEvaluationStages,
   createInitialBaseContext() {
     return {
       risks: {
@@ -133,6 +135,14 @@ export const cognitiveEvaluationDefinition: DialogueDefinition<CbtCognitiveEvalu
   },
   decideLegacyNextStep(sessionContext, language) {
     return decideCognitiveEvaluationNextStep(sessionContext, language);
+  },
+  isReady(sessionContext) {
+    return listThoughtReviewsFromCase(sessionContext).length > 0 || listAdaptiveThoughtsFromCase(sessionContext).length > 0;
+  },
+  placeholderMessage(language) {
+    return language === "en"
+      ? "The thought record is ready. The next step here will be automatic thought evaluation. For now, you can review the thought record on the right or restart the first scenario."
+      : "Протокол мыслей уже заполнен. Следующим шагом здесь будет сценарий оценки автоматической мысли. Пока можно просмотреть протокол справа или заново пройти первый сценарий.";
   },
 };
 

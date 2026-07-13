@@ -181,6 +181,30 @@ export interface CbtProgressV3 {
   blockers: string[];
 }
 
+export interface CbtRiskStateV3 {
+  suicidalThoughts: "yes" | "no" | "unclear" | "unknown";
+  selfHarm: "yes" | "no" | "unclear" | "unknown";
+  dangerToOthers: "yes" | "no" | "unclear" | "unknown";
+  alcoholOrDrugs: "yes" | "no" | "unclear" | "unknown";
+  medication: "yes" | "no" | "unclear" | "unknown";
+  crisisNotes?: string;
+}
+
+export interface CbtExpectationsV3 {
+  fromTherapist?: string;
+  fromTherapy?: string;
+  doubts?: string;
+  previousTherapyExperience?: string;
+}
+
+export interface CbtCurrentStateV3 {
+  score0to100?: number;
+  mainEmotions: string[];
+  weekSummary?: string;
+  positiveChanges?: string;
+  worseningFactors?: string;
+}
+
 export interface CbtCaseV3 {
   schemaVersion: CbtSchemaVersionV3;
   sessions: CbtSessionV3[];
@@ -196,6 +220,10 @@ export interface CbtCaseV3 {
   behavioralExperiments: CbtBehavioralExperimentV3[];
   downwardArrows: CbtDownwardArrowV3[];
   progress: CbtProgressV3;
+  risks?: CbtRiskStateV3;
+  expectations?: CbtExpectationsV3;
+  currentState?: CbtCurrentStateV3;
+  agendaItems?: string[];
 }
 
 export function createEmptyCbtCaseV3(): CbtCaseV3 {
@@ -219,5 +247,17 @@ export function createEmptyCbtCaseV3(): CbtCaseV3 {
       wins: [],
       blockers: [],
     },
+    risks: {
+      suicidalThoughts: "unknown",
+      selfHarm: "unknown",
+      dangerToOthers: "unknown",
+      alcoholOrDrugs: "unknown",
+      medication: "unknown",
+    },
+    expectations: {},
+    currentState: {
+      mainEmotions: [],
+    },
+    agendaItems: [],
   };
 }

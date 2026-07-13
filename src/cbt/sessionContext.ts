@@ -1,15 +1,17 @@
-import type { AppAiProvider } from "../ai/models";
+import type { AiTransportMode, AppAiProvider } from "../ai/models";
 import type { SessionStage } from "./stages";
+import type { SlotState } from "./slotModel";
+import { createEmptySlotState } from "./slotModel";
 import type { UiLanguage } from "../i18n/ui";
 import { createEmptyCbtCaseV3, type CbtCaseV3 } from "./caseModelV3";
-import type { AffectivePhraseKind } from "../utils/affectNormalizer";
+import type { ThoughtKind } from "../normalizer/classifiers/thoughtClassifier";
 
 export interface CbtEmotion {
   name: string;
   intensity0to100?: number;
 }
 
-export type IntakeRawStatementKind = AffectivePhraseKind;
+export type IntakeRawStatementKind = ThoughtKind;
 
 export interface SessionContext {
   schemaVersion?: 3;
@@ -46,6 +48,7 @@ export interface SessionContext {
         text: string;
         kind: IntakeRawStatementKind;
       }>;
+      slotState: SlotState;
     };
     cognitiveEvaluation: {
       selectedThoughtId?: string;
@@ -66,6 +69,15 @@ export interface SessionContext {
       beliefAdvantagesAttemptCount?: number;
       beliefDisadvantagesAttemptCount?: number;
       completedBeliefIds: string[];
+    };
+    // Generic protocol runtime — tracks active protocol state for any protocol
+    protocolRuntime?: {
+      activeProtocol: string;
+      activeEntityId?: string;
+      pendingSlot?: string;
+      attemptsBySlot: Record<string, number>;
+      lastPromptStrategy?: string;
+      slotValues: Record<string, unknown>;
     };
   };
   unclearPoints: string[];
@@ -106,6 +118,7 @@ export type RiskAnswer = "yes" | "no" | "unclear" | "unknown";
 
 export interface TherapistSummaryInput {
   provider: AppAiProvider;
+  aiTransport?: AiTransportMode;
   uiLanguage: UiLanguage;
   sessionContext: SessionContext;
   messages: ChatMessage[];
@@ -134,6 +147,7 @@ export function createInitialSessionContext(): SessionContext {
         thoughtStatus: "unknown",
         emotionClarificationNeeded: false,
         rawStatements: [],
+        slotState: createEmptySlotState(),
       },
       cognitiveEvaluation: {
         completedThoughtIds: [],

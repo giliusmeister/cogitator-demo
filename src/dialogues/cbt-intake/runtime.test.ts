@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInitialSessionContext } from "../../cbt/sessionContext";
 import { deriveCaseDuplicationReadModel } from "../../cbt/caseModelV3Runtime";
+import { createEmptySlotState } from "../../cbt/slotModel";
 import { getCbtMissingFields } from "./missingFields";
 import { extractLocalCbtPatch } from "./runtime";
 
@@ -65,6 +66,7 @@ describe("cbt intake runtime", () => {
               kind: "metaphor" as const,
             },
           ],
+          slotState: createEmptySlotState(),
         },
       },
     };

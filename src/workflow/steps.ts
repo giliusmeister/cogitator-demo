@@ -1,13 +1,9 @@
-import {
-  getThoughtRecordFromCase,
-  listAdaptiveThoughtsFromCase,
-  listBeliefsFromCase,
-  listThoughtReviewsFromCase,
-} from "../cbt/caseModelV3Runtime";
 import type { SessionContext } from "../cbt/sessionContext";
 import type { UiLanguage } from "../i18n/ui";
+import { dialogueRegistry, type DialogueId } from "../dialogues";
 
-export type WorkflowStep = "thought-record" | "cognitive-evaluation" | "belief-work";
+export type ProtocolId = DialogueId;
+export type WorkflowStep = ProtocolId;
 
 export interface WorkflowStepOption {
   id: WorkflowStep;
@@ -49,29 +45,65 @@ export const workflowSteps: WorkflowStepOption[] = [
       en: "Downward arrow, belief formulation, adaptive belief, and homework.",
     },
   },
+  {
+    id: "behavioral-experiment",
+    label: {
+      ru: "4. Поведенческий эксперимент",
+      en: "4. Behavioral experiment",
+    },
+    description: {
+      ru: "Проверка предположений через конкретное действие с наблюдением результата.",
+      en: "Test predictions through specific actions with observed outcomes.",
+    },
+  },
+  {
+    id: "downward-arrow",
+    label: {
+      ru: "5. Стрелка вниз",
+      en: "5. Downward arrow",
+    },
+    description: {
+      ru: "Выявление глубинных убеждений через каскадные вопросы.",
+      en: "Identify core beliefs through cascading questions.",
+    },
+  },
+  {
+    id: "consolidation",
+    label: {
+      ru: "6. Закрепление навыков",
+      en: "6. Skills consolidation",
+    },
+    description: {
+      ru: "Подведение итогов: что освоено, какие стратегии работают, план практики.",
+      en: "Summarize: learned skills, working strategies, practice plan.",
+    },
+  },
 ];
 
 export function isThoughtRecordReady(sessionContext: SessionContext) {
-  const episode = getThoughtRecordFromCase(sessionContext);
-
-  return Boolean(
-    episode.situation &&
-      episode.thoughts.length > 0 &&
-      episode.emotions.length > 0 &&
-      episode.bodyReactions.length > 0,
-  );
+  return dialogueRegistry["thought-record"].isReady?.(sessionContext) ?? false;
 }
 
 export function isCognitiveEvaluationReady(sessionContext: SessionContext) {
-  return listThoughtReviewsFromCase(sessionContext).length > 0 || listAdaptiveThoughtsFromCase(sessionContext).length > 0;
+  return dialogueRegistry["cognitive-evaluation"].isReady?.(sessionContext) ?? false;
 }
 
 export function isBeliefWorkReady(sessionContext: SessionContext) {
-  return listBeliefsFromCase(sessionContext).length > 0 || isCognitiveEvaluationReady(sessionContext);
+  return dialogueRegistry["belief-work"].isReady?.(sessionContext) ?? false;
+}
+
+export function isBehavioralExperimentReady(sessionContext: SessionContext) {
+  return dialogueRegistry["behavioral-experiment"].isReady?.(sessionContext) ?? false;
+}
+
+export function isDownwardArrowReady(sessionContext: SessionContext) {
+  return dialogueRegistry["downward-arrow"].isReady?.(sessionContext) ?? false;
+}
+
+export function isConsolidationReady(sessionContext: SessionContext) {
+  return dialogueRegistry["consolidation"].isReady?.(sessionContext) ?? false;
 }
 
 export function buildCognitiveEvaluationPlaceholder(language: UiLanguage) {
-  return language === "en"
-    ? "The thought record is ready. The next step here will be automatic thought evaluation. For now, you can review the thought record on the right or restart the first scenario."
-    : "Протокол мыслей уже заполнен. Следующим шагом здесь будет сценарий оценки автоматической мысли. Пока можно просмотреть протокол справа или заново пройти первый сценарий.";
+  return dialogueRegistry["cognitive-evaluation"].placeholderMessage?.(language) ?? "";
 }

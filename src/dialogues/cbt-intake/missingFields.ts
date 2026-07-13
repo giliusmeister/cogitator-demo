@@ -2,6 +2,7 @@ import type { MissingFieldsParams } from "../../dialogue-core/types";
 import { deriveCaseDuplicationReadModel } from "../../cbt/caseModelV3Runtime";
 import type { SessionContext } from "../../cbt/sessionContext";
 import type { SessionStage } from "../../cbt/stages";
+import { getSlotMissingFields, isSlotStateInitialized } from "../../cbt/slotCompleteness";
 import type { CbtIntakeContext } from "./types";
 
 export const cbtRequiredFieldsByStage: Partial<Record<SessionStage, string[]>> = {
@@ -84,10 +85,32 @@ function getRiskMissingFields(sessionContext: SessionContext): string[] {
     .map(([field]) => field);
 }
 
+const CBT_INTAKE_STAGES: SessionStage[] = [
+  "EPISODE_SELECTION",
+  "CBT_SITUATION",
+  "CBT_THOUGHT",
+  "CBT_EMOTION",
+  "CBT_BODY",
+  "CBT_BEHAVIOR",
+  "CBT_CONSEQUENCES",
+];
+
 export function getCbtMissingFields(
   sessionContext: SessionContext,
   stage: SessionStage,
 ): string[] {
+  if (stage === "RISK_SCREENING") {
+    return getRiskMissingFields(sessionContext);
+  }
+
+  const slotState = sessionContext.runtime.intake.slotState;
+  if (CBT_INTAKE_STAGES.includes(stage) && isSlotStateInitialized(slotState)) {
+    return getSlotMissingFields(
+      slotState,
+      sessionContext.runtime.intake.thoughtInquiryCount,
+    );
+  }
+
   if (stage === "CBT_THOUGHT") {
     const { recentEpisode } = deriveCaseDuplicationReadModel(sessionContext);
     if (recentEpisode.thoughts.length > 0) {
@@ -103,10 +126,6 @@ export function getCbtMissingFields(
 
   if (stage === "CBT_EMOTION") {
     return getEmotionMissingFields(sessionContext);
-  }
-
-  if (stage === "RISK_SCREENING") {
-    return getRiskMissingFields(sessionContext);
   }
 
   const required = cbtRequiredFieldsByStage[stage] ?? [];

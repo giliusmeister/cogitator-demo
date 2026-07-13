@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { BeliefWorkSummary } from "../components/BeliefWorkSummary";
 import { Chat } from "../components/Chat";
 import { CognitiveEvaluationSummary } from "../components/CognitiveEvaluationSummary";
@@ -14,7 +15,8 @@ import {
   hasSummaryRepairChanges,
   repairSessionContextForSummary,
 } from "../utils/summary";
-import { isCognitiveEvaluationReady, isThoughtRecordReady } from "../workflow/steps";
+import { isBehavioralExperimentReady, isConsolidationReady, isCognitiveEvaluationReady, isDownwardArrowReady, isThoughtRecordReady } from "../workflow/steps";
+import { suggestNextProtocols } from "../workflow/protocolRecommendations";
 
 export function IntroSessionPage() {
   const {
@@ -36,6 +38,9 @@ export function IntroSessionPage() {
     restartThoughtRecord,
     openCognitiveEvaluation,
     openBeliefWork,
+    openBehavioralExperiment,
+    openDownwardArrow,
+    openConsolidation,
     resetSession,
     restoreSession,
     goToPreviousSnapshot,
@@ -50,13 +55,20 @@ export function IntroSessionPage() {
     messageCount: snapshot.sessionContext.meta.messageCount,
     hasSummary: snapshot.summaryMarkdown.trim().length > 0,
   }));
-  const repairedContext = repairSessionContextForSummary(sessionContext);
-  const repairApplied = hasSummaryRepairChanges(sessionContext, repairedContext);
-  const repairPreview = formatRepairedEmotionPreview(sessionContext, uiLanguage);
-  const cognitiveEvaluationSummary = buildCognitiveEvaluationSummary(sessionContext, uiLanguage);
-  const beliefWorkSummary = buildBeliefWorkSummary(sessionContext, uiLanguage);
+  const repairedContext = useMemo(() => repairSessionContextForSummary(sessionContext), [sessionContext]);
+  const repairApplied = useMemo(() => hasSummaryRepairChanges(sessionContext, repairedContext), [sessionContext, repairedContext]);
+  const repairPreview = useMemo(() => formatRepairedEmotionPreview(sessionContext, uiLanguage), [sessionContext, uiLanguage]);
+  const cognitiveEvaluationSummary = useMemo(() => buildCognitiveEvaluationSummary(sessionContext, uiLanguage), [sessionContext, uiLanguage]);
+  const beliefWorkSummary = useMemo(() => buildBeliefWorkSummary(sessionContext, uiLanguage), [sessionContext, uiLanguage]);
   const thoughtRecordReady = isThoughtRecordReady(sessionContext);
   const cognitiveEvaluationReady = isCognitiveEvaluationReady(sessionContext);
+  const behavioralExperimentReady = isBehavioralExperimentReady(sessionContext);
+  const downwardArrowReady = isDownwardArrowReady(sessionContext);
+  const consolidationReady = isConsolidationReady(sessionContext);
+  const recommendations = useMemo(
+    () => suggestNextProtocols(sessionContext),
+    [sessionContext],
+  );
 
   return (
     <main className="app-shell">
@@ -78,9 +90,16 @@ export function IntroSessionPage() {
           currentStep={currentWorkflowStep}
           thoughtRecordReady={thoughtRecordReady}
           cognitiveEvaluationReady={cognitiveEvaluationReady}
+          behavioralExperimentReady={behavioralExperimentReady}
+          downwardArrowReady={downwardArrowReady}
+          consolidationReady={consolidationReady}
+          recommendations={recommendations}
           onRestartThoughtRecord={restartThoughtRecord}
           onOpenCognitiveEvaluation={openCognitiveEvaluation}
           onOpenBeliefWork={openBeliefWork}
+          onOpenBehavioralExperiment={openBehavioralExperiment}
+          onOpenDownwardArrow={openDownwardArrow}
+          onOpenConsolidation={openConsolidation}
         />
         <section className="panel side-section">
           <h3>{copy.sessionStatus}</h3>
@@ -110,10 +129,12 @@ export function IntroSessionPage() {
         <CognitiveEvaluationSummary
           language={uiLanguage}
           summary={cognitiveEvaluationSummary}
+          sessionContext={sessionContext}
         />
         <BeliefWorkSummary
           language={uiLanguage}
           summary={beliefWorkSummary}
+          sessionContext={sessionContext}
         />
         <FirebaseSessionPanel
           provider={provider}

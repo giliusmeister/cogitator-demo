@@ -115,13 +115,7 @@ const affectPatternMap: Array<{ canonical: CanonicalAffect; kind: "emotion" | "s
   { canonical: "disappointment", kind: "emotion", patterns: [/\bdisappoint[a-z]*\b/i] },
 ];
 
-function normalizeSentence(value: string) {
-  return value.trim().replace(/\s+/g, " ");
-}
-
-function uniqueStrings(values: string[]) {
-  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
-}
+import { normalizeWhitespace, uniqueStrings } from "./normalize";
 
 export function extractAffectiveMatches(message: string): AffectiveMatch[] {
   const lower = message.toLowerCase();
@@ -150,7 +144,7 @@ export function extractCanonicalEmotions(message: string): string[] {
 }
 
 export function classifyAffectivePhrase(text: string): AffectivePhraseKind {
-  const normalized = normalizeSentence(text).toLowerCase();
+  const normalized = normalizeWhitespace(text).toLowerCase();
 
   if (
     normalized.includes("как белка") ||

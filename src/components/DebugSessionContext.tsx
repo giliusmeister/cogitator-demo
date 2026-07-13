@@ -1,4 +1,5 @@
 import type { SessionStage } from "../cbt/stages";
+import { deriveCaseReportReadModel } from "../cbt/caseReadModel";
 import type { SessionContext } from "../cbt/sessionContext";
 import {
   getUiCopy,
@@ -41,6 +42,7 @@ export function DebugSessionContext({
 }: DebugSessionContextProps) {
   const safeLanguage = normalizeUiLanguage(language);
   const copy = getUiCopy(safeLanguage);
+  const report = deriveCaseReportReadModel(sessionContext);
   const stageLabels = stageLabelsByLanguage[safeLanguage];
   const stageLabel = stageLabels[sessionContext.meta.stage] ?? sessionContext.meta.stage;
   const thoughtStatusLabels = {
@@ -53,8 +55,44 @@ export function DebugSessionContext({
     interpretation: copy.rawStatementInterpretation,
     metaphor: copy.rawStatementMetaphor,
     state: copy.rawStatementState,
+    "thought-like": copy.rawStatementThoughtLike ?? "thought-like",
     unknown: copy.rawStatementUnknown,
   } as const;
+  const extractionNotes = [
+    ...report.reviews
+      .filter((review) => review.adaptiveThoughtText && review.adaptiveThoughtSourceText)
+      .map((review, index) => ({
+        key: `adaptive-thought-${review.thoughtId}-${index}`,
+        label:
+          report.reviews.length > 1
+            ? `${copy.extractionAdaptiveThought} ${index + 1}`
+            : copy.extractionAdaptiveThought,
+        saved: review.adaptiveThoughtText ?? "",
+        original: review.adaptiveThoughtSourceText ?? "",
+      })),
+    ...report.beliefReviews
+      .filter((review) => review.adaptiveBeliefText && review.adaptiveBeliefSourceText)
+      .map((review, index) => ({
+        key: `adaptive-belief-${review.beliefId}-${index}`,
+        label:
+          report.beliefReviews.length > 1
+            ? `${copy.extractionAdaptiveBelief} ${index + 1}`
+            : copy.extractionAdaptiveBelief,
+        saved: review.adaptiveBeliefText ?? "",
+        original: review.adaptiveBeliefSourceText ?? "",
+      })),
+    ...report.beliefReviews
+      .filter((review) => review.homework && review.homeworkSourceText)
+      .map((review, index) => ({
+        key: `homework-${review.beliefId}-${index}`,
+        label:
+          report.beliefReviews.length > 1
+            ? `${copy.extractionHomework} ${index + 1}`
+            : copy.extractionHomework,
+        saved: review.homework ?? "",
+        original: review.homeworkSourceText ?? "",
+      })),
+  ];
 
   function handleExportSessionContextJson() {
     const blob = new Blob([`${JSON.stringify(sessionContext, null, 2)}\n`], {
@@ -149,6 +187,22 @@ export function DebugSessionContext({
           )}
         </div>
       </details>
+      {extractionNotes.length > 0 ? (
+        <details style={{ marginBottom: 12 }}>
+          <summary style={{ cursor: "pointer", marginBottom: 8 }}>{copy.extractionNotes}</summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {extractionNotes.map((item) => (
+              <div key={item.key} className="meta-list" style={{ gap: 4 }}>
+                <div>
+                  <strong>{item.label}</strong> ({copy.extractionAutoTrimmed})
+                </div>
+                <div>{copy.extractionSavedValue}: {item.saved}</div>
+                <div>{copy.extractionOriginalValue}: {item.original}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
       <details>
         <summary style={{ cursor: "pointer", marginBottom: 8 }}>Raw SessionContext JSON</summary>
         <div className="button-row" style={{ marginBottom: 12 }}>

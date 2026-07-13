@@ -78,7 +78,7 @@ export function Chat({
             {copy.provider}: {provider}
           </span>
           <span className="status-pill">
-            {uiLanguage === "en" ? "Scenario" : "Сценарий"}: {currentWorkflowStep}
+            {copy.scenarioLabel}: {currentWorkflowStep}
           </span>
           <span className="status-pill">
             {copy.inputTokens}: ~{sessionContext.meta.estimatedInputTokens} {copy.tokensSuffix}

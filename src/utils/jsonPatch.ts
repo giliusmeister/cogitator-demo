@@ -2,7 +2,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function mergeDeep<T>(target: T, patch: Partial<T>): T {
+export function mergeDeep<T>(target: T, patch: Partial<T> & Record<string, unknown>): T {
   if (!isPlainObject(target) || !isPlainObject(patch)) {
     return patch as T;
   }

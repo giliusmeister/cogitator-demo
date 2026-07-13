@@ -1,9 +1,7 @@
-function normalizeSentence(value: string) {
-  return value.trim().replace(/\s+/g, " ");
-}
+import { normalizeWhitespace, uniqueStrings } from "./normalize";
 
-function uniqueStrings(values: string[]) {
-  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
+function normalizeSentence(value: string) {
+  return normalizeWhitespace(value);
 }
 
 function splitClauses(value: string) {

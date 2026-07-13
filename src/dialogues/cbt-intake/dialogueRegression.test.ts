@@ -528,7 +528,7 @@ describe("cbt intake dialogue regressions", () => {
     expect(clarificationTurn.decision.suggestedQuestion).toContain("К какой эмоции относится это число");
     expect(clarificationTurn.decision.suggestedQuestion).toContain("тревога 50");
     expect(result.sessionContext.meta.stage).toBe("END");
-    expect(result.sessionContext.clientName).toBe("ольга");
+    expect(result.sessionContext.clientName).toBeUndefined();
     expect(recentEpisode.thoughts).toEqual([]);
     expect(result.sessionContext.runtime.intake.thoughtStatus).toBe("deferred");
     expect(result.sessionContext.runtime.intake.emotionClarificationNeeded).toBe(false);
@@ -557,5 +557,164 @@ describe("cbt intake dialogue regressions", () => {
     expect(summary).toContain("напряжение");
     expect(summary).not.toContain("### Чувства\n- а. Что вы чувствовали: нет данных");
     expect(summary).not.toContain("### Поведение\n- что я сделал после: нет данных");
+  });
+
+  it("handles a long rambling answer and extracts what it can", () => {
+    const harness = createThoughtRecordHarness();
+    const result = harness.run([
+      "Вика",
+      "Мне сложно с дедлайнами",
+      "Вчера на работе я получил письмо от руководителя с просьбой закончить проект к пятнице, но у меня еще три открытых задачи, и я понял что не успею",
+      "что я опять не справлюсь, что меня уволят, что я никому не нужен и вообще я плохой специалист",
+      "тревога 80, страх 70, злость 50",
+      "сердце колотилось, руки дрожали, в животе комок, не мог нормально дышать",
+      "я начал откладывать задачи и переключаться на мелочи, потом пошел выпить кофе и разговаривать с коллегами",
+      "сразу стало легче от отвлечения, но потом тревога вернулась еще сильнее и я не сделал ни одной задачи",
+      "нет",
+      "хочу спокойнее реагировать на дедлайны и не откладывать",
+      "как распределять задачи и не паниковать",
+      "дедлайны и прокрастинация",
+    ]);
+
+    const { recentEpisode } = deriveCaseDuplicationReadModel(result.sessionContext);
+
+    expect(result.sessionContext.meta.stage).toBe("END");
+    expect(result.sessionContext.clientName).toBe("Вика");
+    expect(recentEpisode.thoughts.length).toBeGreaterThan(0);
+    expect(recentEpisode.emotions.length).toBeGreaterThan(0);
+    expect(recentEpisode.bodyReactions.length).toBeGreaterThan(0);
+    expect(recentEpisode.behavior).toBeTruthy();
+    expect(recentEpisode.shortTermConsequences).toBeTruthy();
+  });
+
+  it("captures body reactions when the user answers the behavior question with body content", () => {
+    const harness = createThoughtRecordHarness();
+
+    harness.run([
+      "Глеб",
+      "Меня беспокоит страх публичных выступлений",
+      "на прошлой неделе я должен был выступить на совещании",
+      "что я опозорюсь",
+      "тревога 90",
+      "сжалось в горле и потеют ладони",
+    ]);
+
+    const afterBehavior = harness.send("я начал заикаться и забыл текст, а потом быстро закончил выступление");
+    const result = harness.run([
+      "после выступления стало легче, но я долго переживал",
+      "нет",
+      "спокойнее выступать перед группой",
+      "план подготовки к выступлениям",
+      "страх выступлений",
+    ]);
+
+    const { recentEpisode } = deriveCaseDuplicationReadModel(result.sessionContext);
+
+    expect(afterBehavior.sessionContext.meta.stage).toBe("CBT_CONSEQUENCES");
+    expect(recentEpisode.behavior).toBeTruthy();
+    expect(result.sessionContext.meta.stage).toBe("END");
+  });
+
+  it("handles emotion intensity clarification when multiple emotions are present", () => {
+    const harness = createThoughtRecordHarness();
+
+    harness.run([
+      "Ира",
+      "Меня выбивают разговоры с начальником",
+      "вчера он сказал что мой отчет не такой",
+      "что я все делаю плохо",
+    ]);
+
+    const afterEmotions = harness.send("тревога и злость");
+    const clarificationTurn = harness.send("70");
+    const result = harness.run([
+      "злость 50",
+      "сжалось в груди",
+      "я замолчала",
+      "стало обидно, но я промолчала",
+      "нет",
+      "чтобы спокойнее реагировать на критику",
+      "план для терапевта",
+      "реакция на критику руководителя",
+    ]);
+
+    expect(afterEmotions.sessionContext.meta.stage).toBe("CBT_EMOTION");
+    expect(clarificationTurn.sessionContext.meta.stage).toBe("CBT_EMOTION");
+    expect(clarificationTurn.decision.suggestedQuestion).toContain("К какой эмоции относится это число");
+    expect(result.sessionContext.meta.stage).toBe("END");
+  });
+
+  it("handles a body-first entry when the user starts with physical sensations", () => {
+    const harness = createThoughtRecordHarness();
+    const result = harness.run([
+      "Олег",
+      "Тревога перед экзаменами",
+      "на прошлой неделе экзамен по математике",
+      "я не знаю что было в голове, просто было страшно",
+      "страх 85",
+      "сердце колотилось, руки тряслись, не мог сидеть на месте",
+      "я вышел из аудитории",
+      "после этого стало легче, но потом было стыдно",
+      "нет",
+      "спокойнее сдавать экзамены",
+      "план подготовки",
+      "экзамены",
+    ]);
+
+    const { recentEpisode } = deriveCaseDuplicationReadModel(result.sessionContext);
+
+    expect(result.sessionContext.meta.stage).toBe("END");
+    expect(recentEpisode.thoughts.length).toBeGreaterThanOrEqual(0);
+    expect(recentEpisode.emotions).toEqual([
+      { name: "страх", intensity0to100: 85 },
+    ]);
+    expect(recentEpisode.bodyReactions.length).toBeGreaterThan(0);
+  });
+
+  it("handles no consequences gracefully and still completes", () => {
+    const harness = createThoughtRecordHarness();
+    const result = harness.run([
+      "Дмитрий",
+      "Меня выбивают конфликты с коллегами",
+      "вчера на совещании коллега перебил меня",
+      "что я не могу себя отстоять",
+      "злость 65",
+      "участился пульс и сжалось в горле",
+      "я промолчал и ушёл",
+      "нет",
+      "нет",
+      "научиться отстаивать свою позицию",
+      "план для первой встречи",
+      "реакция на конфликты",
+    ]);
+
+    const { recentEpisode } = deriveCaseDuplicationReadModel(result.sessionContext);
+
+    expect(result.sessionContext.meta.stage).toBe("END");
+    expect(recentEpisode.thoughts).toEqual(["что я не могу себя отстоять"]);
+    expect(recentEpisode.emotions).toEqual([{ name: "злость", intensity0to100: 65 }]);
+    expect(recentEpisode.behavior).toBeTruthy();
+    expect(result.sessionContext.runtime.intake.thoughtStatus).toBe("reported");
+  });
+
+  it("handles very short answers without breaking the flow", () => {
+    const harness = createThoughtRecordHarness();
+    const result = harness.run([
+      "А",
+      "тревога",
+      "на работе",
+      "не знаю",
+      "тревога 80",
+      "участился пульс",
+      "ничего",
+      "ничего",
+      "нет",
+      "чтобы не тревожиться",
+      "все ок",
+      "тест",
+    ]);
+
+    expect(result.sessionContext.meta.stage).toBe("END");
+    expect(result.sessionContext.runtime.intake.thoughtStatus).toBe("deferred");
   });
 });

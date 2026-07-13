@@ -2,6 +2,10 @@
 
 interface ImportMetaEnv {
   readonly VITE_AI_PROVIDER?: "mock" | "openrouter" | "deepseek";
+  readonly VITE_AI_TRANSPORT?: "local" | "server";
+  readonly VITE_AI_API_BASE_URL?: string;
+  readonly VITE_AI_SERVER_MAX_RETRIES?: string;
+  readonly VITE_AI_SERVER_RETRY_DELAY_MS?: string;
   readonly VITE_DEFAULT_UI_LANGUAGE?: "ru" | "en";
   readonly VITE_OPENROUTER_API_KEY?: string;
   readonly VITE_OPENROUTER_BASE_URL?: string;
